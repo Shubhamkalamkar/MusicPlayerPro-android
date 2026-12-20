@@ -1,62 +1,99 @@
 package com.shubham.musicplayerpro;
 
-import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.Intent;
-import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.TextView;
 
-import java.util.ArrayList;
-
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
-public class MusicListAdapter extends RecyclerView.Adapter<MusicListAdapter.ViewHolder>{
+import java.util.ArrayList;
+import java.util.List;
 
-    ArrayList<AudioModel> songsList;
-    Context context;
+public class MusicListAdapter extends RecyclerView.Adapter<MusicListAdapter.ViewHolder> {
 
-    public MusicListAdapter(ArrayList<AudioModel> songsList, Context context) {
-        this.songsList = songsList;
+    public interface SongActionListener {
+        void onSongClicked(AudioModel song, int position);
+        void onFavoriteToggled(AudioModel song, int position);
+        void onMoreClicked(AudioModel song, int position, View anchor);
+    }
+
+    private final ArrayList<AudioModel> songsList = new ArrayList<>();
+    private final Context context;
+    private final MusicPreferences prefs;
+    private final SongActionListener listener;
+    private final int thumbSizePx;
+
+    public MusicListAdapter(List<AudioModel> songs, Context context, SongActionListener listener) {
         this.context = context;
-    }
-
-    @Override
-    public ViewHolder onCreateViewHolder( ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(context).inflate(R.layout.recycler_item,parent,false);
-        return new MusicListAdapter.ViewHolder(view);
-    }
-
-    @Override
-    public void onBindViewHolder(MusicListAdapter.ViewHolder holder, @SuppressLint("RecyclerView") int position) {
-        AudioModel songData = songsList.get(position);
-        holder.titleTextView.setText(songData.getTitle());
-
-        if(MyMediaPlayer.currentIndex==position){
-            holder.titleTextView.setTextColor(Color.parseColor("#FF0000"));
-        }else{
-            holder.titleTextView.setTextColor(Color.parseColor("#000000"));
+        this.prefs = new MusicPreferences(context);
+        this.listener = listener;
+        this.thumbSizePx = (int) (48 * context.getResources().getDisplayMetrics().density);
+        if (songs != null) {
+            this.songsList.addAll(songs);
         }
+    }
 
-        holder.itemView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                //navigate to another acitivty
+    public void updateSongs(List<AudioModel> newSongs) {
+        songsList.clear();
+        if (newSongs != null) {
+            songsList.addAll(newSongs);
+        }
+        notifyDataSetChanged();
+    }
 
-                MyMediaPlayer.getInstance().reset();
-                MyMediaPlayer.currentIndex = position;
-                Intent intent = new Intent(context,MusicPlayerActivity.class);
-                intent.putExtra("LIST",songsList);
-                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(intent);
+    public ArrayList<AudioModel> getSongs() {
+        return new ArrayList<>(songsList);
+    }
 
+    @NonNull
+    @Override
+    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.recycler_item, parent, false);
+        return new ViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+        AudioModel song = songsList.get(position);
+        holder.titleTextView.setText(song.getTitle());
+        holder.subtitleTextView.setText(song.getArtist() + " • " + TimeUtils.formatDuration(song.getDurationMs()));
+
+        AudioModel activeSong = MyMediaPlayer.getCurrentSong();
+        boolean isCurrent = activeSong != null && activeSong.getPath().equals(song.getPath());
+        int titleColor = ContextCompat.getColor(context, isCurrent ? R.color.accent_primary : R.color.text_primary);
+        holder.titleTextView.setTextColor(titleColor);
+
+        boolean fav = prefs.isFavorite(song.getPath());
+        holder.favoriteBtn.setImageResource(fav ? R.drawable.ic_favorite_filled : R.drawable.ic_favorite_border);
+
+        AlbumArtLoader.loadAlbumArt(context, song, holder.iconImageView, thumbSizePx, R.drawable.ic_music_note);
+
+        holder.itemView.setOnClickListener(v -> {
+            int pos = holder.getAdapterPosition();
+            if (pos != RecyclerView.NO_POSITION && listener != null) {
+                listener.onSongClicked(songsList.get(pos), pos);
             }
         });
 
+        holder.favoriteBtn.setOnClickListener(v -> {
+            int pos = holder.getAdapterPosition();
+            if (pos != RecyclerView.NO_POSITION && listener != null) {
+                listener.onFavoriteToggled(songsList.get(pos), pos);
+            }
+        });
+
+        holder.moreBtn.setOnClickListener(v -> {
+            int pos = holder.getAdapterPosition();
+            if (pos != RecyclerView.NO_POSITION && listener != null) {
+                listener.onMoreClicked(songsList.get(pos), pos, v);
+            }
+        });
     }
 
     @Override
@@ -64,14 +101,20 @@ public class MusicListAdapter extends RecyclerView.Adapter<MusicListAdapter.View
         return songsList.size();
     }
 
-    public class ViewHolder extends RecyclerView.ViewHolder{
-
+    public static class ViewHolder extends RecyclerView.ViewHolder {
         TextView titleTextView;
+        TextView subtitleTextView;
         ImageView iconImageView;
-        public ViewHolder(View itemView) {
+        ImageButton favoriteBtn;
+        ImageButton moreBtn;
+
+        public ViewHolder(@NonNull View itemView) {
             super(itemView);
             titleTextView = itemView.findViewById(R.id.music_title_text);
+            subtitleTextView = itemView.findViewById(R.id.music_subtitle_text);
             iconImageView = itemView.findViewById(R.id.icon_view);
+            favoriteBtn = itemView.findViewById(R.id.btn_favorite_item);
+            moreBtn = itemView.findViewById(R.id.btn_more_item);
         }
     }
 }

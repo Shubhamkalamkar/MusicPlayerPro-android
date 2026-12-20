@@ -1,3 +1,17 @@
 <resources>
     <string name="app_name">Music Player Pro</string>
+    <string name="permission_rationale">Audio permission is required to find and play music on your device.</string>
+    <string name="grant_permission">Grant Permission</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="no_songs_found">No songs found on this device</string>
+    <string name="no_favorites_found">No favorite songs yet. Tap the heart icon on any track!</string>
+    <string name="no_playlists_found">No playlists yet. Create one to organize your music.</string>
+    <string name="search_hint">Search songs, artists, albums…</string>
+    <string name="unknown_artist">Unknown Artist</string>
+    <string name="unknown_album">Unknown Album</string>
+    <string name="create_playlist">Create Playlist</string>
+    <string name="sleep_timer">Sleep Timer</string>
+    <string name="equalizer">Equalizer</string>
+    <string name="up_next">Up Next Queue</string>
+    <string name="playback_speed">Speed</string>
 </resources>

@@ -1,17 +1,44 @@
 package com.shubham.musicplayerpro;
 
+import android.content.ContentUris;
+import android.net.Uri;
+import android.provider.MediaStore;
 
 import java.io.Serializable;
+import java.util.Objects;
 
 public class AudioModel implements Serializable {
-    String path;
-    String title;
-    String duration;
+    private long id;
+    private String path;
+    private String title;
+    private String artist;
+    private String album;
+    private long albumId;
+    private long durationMs;
+    private long dateAdded;
+    private long sizeBytes;
 
     public AudioModel(String path, String title, String duration) {
-        this.path = path;
-        this.title = title;
-        this.duration = duration;
+        this(0L, path, title, "Unknown Artist", "Unknown Album", 0L, TimeUtils.parseDurationSafe(duration), 0L, 0L);
+    }
+
+    public AudioModel(long id, String path, String title, String artist, String album,
+                      long albumId, long durationMs, long dateAdded, long sizeBytes) {
+        this.id = id;
+        this.path = path != null ? path : "";
+        this.title = (title != null && !title.trim().isEmpty()) ? title.trim() : "Unknown Track";
+        this.artist = (artist != null && !artist.trim().isEmpty() && !"<unknown>".equalsIgnoreCase(artist.trim()))
+                ? artist.trim() : "Unknown Artist";
+        this.album = (album != null && !album.trim().isEmpty() && !"<unknown>".equalsIgnoreCase(album.trim()))
+                ? album.trim() : "Unknown Album";
+        this.albumId = albumId;
+        this.durationMs = Math.max(0L, durationMs);
+        this.dateAdded = dateAdded;
+        this.sizeBytes = sizeBytes;
+    }
+
+    public long getId() {
+        return id;
     }
 
     public String getPath() {
@@ -30,11 +57,55 @@ public class AudioModel implements Serializable {
         this.title = title;
     }
 
+    public String getArtist() {
+        return artist;
+    }
+
+    public String getAlbum() {
+        return album;
+    }
+
+    public long getAlbumId() {
+        return albumId;
+    }
+
+    public long getDurationMs() {
+        return durationMs;
+    }
+
     public String getDuration() {
-        return duration;
+        return String.valueOf(durationMs);
     }
 
     public void setDuration(String duration) {
-        this.duration = duration;
+        this.durationMs = TimeUtils.parseDurationSafe(duration);
+    }
+
+    public long getDateAdded() {
+        return dateAdded;
+    }
+
+    public long getSizeBytes() {
+        return sizeBytes;
+    }
+
+    public Uri getContentUri() {
+        if (id > 0) {
+            return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
+        }
+        return null;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof AudioModel)) return false;
+        AudioModel that = (AudioModel) o;
+        return Objects.equals(path, that.path);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(path);
     }
 }

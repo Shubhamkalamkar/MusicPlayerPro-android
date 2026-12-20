@@ -7,4 +7,18 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Modern Dark Music Player Palette -->
+    <color name="bg_primary">#0E1018</color>
+    <color name="bg_surface">#171A26</color>
+    <color name="bg_surface_elevated">#202436</color>
+    <color name="bg_player_top">#241734</color>
+    <color name="bg_player_bottom">#0D0F17</color>
+    <color name="accent_primary">#FF4D6D</color>
+    <color name="accent_secondary">#7C4DFF</color>
+    <color name="accent_soft">#26FF4D6D</color>
+    <color name="text_primary">#F5F7FA</color>
+    <color name="text_secondary">#9AA3B8</color>
+    <color name="text_muted">#667085</color>
+    <color name="divider_color">#252A3D</color>
 </resources>
