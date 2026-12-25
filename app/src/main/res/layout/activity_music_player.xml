@@ -70,17 +70,26 @@
             android:orientation="horizontal">
 
             <ImageButton
+                android:id="@+id/btn_driving_mode"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Driving Mode"
+                android:src="@drawable/ic_directions_car"
+                app:tint="@color/text_primary" />
+
+            <ImageButton
                 android:id="@+id/btn_favorite_player"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Favorite"
                 android:src="@drawable/ic_favorite_border" />
 
             <ImageButton
                 android:id="@+id/btn_queue"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/up_next"
                 android:src="@drawable/ic_queue_music"
@@ -196,18 +205,31 @@
 
             <ImageButton
                 android:id="@+id/btn_replay_10"
-                android:layout_width="36dp"
+                android:layout_width="34dp"
                 android:layout_height="32dp"
-                android:layout_marginEnd="16dp"
-                android:layout_marginRight="16dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Rewind 10 seconds"
                 android:src="@drawable/ic_replay_10"
                 app:tint="@color/text_secondary" />
 
+            <TextView
+                android:id="@+id/btn_ab_loop"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_album_art"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="A-B"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
             <ImageButton
                 android:id="@+id/btn_forward_10"
-                android:layout_width="36dp"
+                android:layout_width="34dp"
                 android:layout_height="32dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Forward 10 seconds"
@@ -405,6 +427,31 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
                 android:text="Lyrics"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/action_cutter"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_content_cut"
+                app:tint="@color/text_primary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Cut"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>

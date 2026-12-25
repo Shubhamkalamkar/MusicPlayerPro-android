@@ -46,6 +46,7 @@ public class MusicPlaybackService extends Service implements
     public static final String ACTION_STOP = "com.shubham.musicplayerpro.ACTION_STOP";
     public static final String ACTION_SET_SPEED = "com.shubham.musicplayerpro.ACTION_SET_SPEED";
     public static final String ACTION_SET_SLEEP_TIMER = "com.shubham.musicplayerpro.ACTION_SET_SLEEP_TIMER";
+    public static final String ACTION_REFRESH_AB_LOOP = "com.shubham.musicplayerpro.ACTION_REFRESH_AB_LOOP";
     public static final String EXTRA_INDEX = "extra_index";
     public static final String EXTRA_SEEK_POS = "extra_seek_pos";
     public static final String EXTRA_SPEED = "extra_speed";
@@ -67,6 +68,21 @@ public class MusicPlaybackService extends Service implements
     private Bitmap currentArtBitmap;
     private String currentArtPath;
     private long trackStartedElapsedMs = 0L;
+    private long listeningSegmentStartMs = 0L;
+
+    private final Runnable abLoopRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!MyMediaPlayer.isPlaying() || !MyMediaPlayer.isAbLoopActive()) {
+                return;
+            }
+            int pos = MyMediaPlayer.getCurrentPositionSafe();
+            if (pos >= MyMediaPlayer.getAbLoopEndMs()) {
+                seekPlayback(MyMediaPlayer.getAbLoopStartMs());
+            }
+            handler.postDelayed(this, 150L);
+        }
+    };
 
     private final Runnable crossfadeRunnable = new Runnable() {
         @Override
@@ -219,6 +235,9 @@ public class MusicPlaybackService extends Service implements
                 boolean endTrack = intent.getBooleanExtra(EXTRA_SLEEP_END_TRACK, false);
                 configureSleepTimer(mins, endTrack);
                 break;
+            case ACTION_REFRESH_AB_LOOP:
+                startAbLoopMonitorIfActive();
+                break;
             case ACTION_STOP:
                 stopPlaybackAndService();
                 break;
@@ -236,6 +255,9 @@ public class MusicPlaybackService extends Service implements
     }
 
     private void playTrackAtIndex(int index) {
+        commitListeningSegment();
+        MyMediaPlayer.clearAbLoop();
+        handler.removeCallbacks(abLoopRunnable);
         ArrayList<AudioModel> queue = MyMediaPlayer.getQueue();
         if (queue.isEmpty()) {
             stopPlaybackAndService();
@@ -274,10 +296,13 @@ public class MusicPlaybackService extends Service implements
                 setPlayerVolumeSafe(1.0f);
             }
             mp.start();
+            listeningSegmentStartMs = SystemClock.elapsedRealtime();
             applySpeedIfPlaying();
             startCrossfadeMonitorIfEnabled();
+            startAbLoopMonitorIfActive();
 
             prefs.incrementPlayCount();
+            prefs.recordSongPlayStats(song.getPath());
             prefs.recordRecentlyPlayed(song.getPath());
             persistCurrentPlaybackState();
             loadArtAsyncForNotification(song);
@@ -313,6 +338,7 @@ public class MusicPlaybackService extends Service implements
     }
 
     private void pausePlayback() {
+        commitListeningSegment();
         try {
             MediaPlayer mp = MyMediaPlayer.getInstance();
             if (MyMediaPlayer.isPrepared() && mp.isPlaying()) {
@@ -322,6 +348,7 @@ public class MusicPlaybackService extends Service implements
         }
         resumeOnFocusGain = false;
         handler.removeCallbacks(crossfadeRunnable);
+        handler.removeCallbacks(abLoopRunnable);
         setPlayerVolumeSafe(1.0f);
         persistCurrentPlaybackState();
         updateMediaSessionState();
@@ -339,8 +366,10 @@ public class MusicPlaybackService extends Service implements
             if (MyMediaPlayer.isPrepared()) {
                 setPlayerVolumeSafe(1.0f);
                 mp.start();
+                listeningSegmentStartMs = SystemClock.elapsedRealtime();
                 applySpeedIfPlaying();
                 startCrossfadeMonitorIfEnabled();
+                startAbLoopMonitorIfActive();
                 updateMediaSessionState();
                 updateNotification();
                 MusicWidgetProvider.updateWidgets(this, currentArtBitmap);
@@ -462,8 +491,10 @@ public class MusicPlaybackService extends Service implements
     }
 
     private void stopPlaybackAndService() {
+        commitListeningSegment();
         handler.removeCallbacks(sleepTimerRunnable);
         handler.removeCallbacks(crossfadeRunnable);
+        handler.removeCallbacks(abLoopRunnable);
         setPlayerVolumeSafe(1.0f);
         persistCurrentPlaybackState();
         MyMediaPlayer.setSleepTimerEndElapsedMs(0L);
@@ -689,6 +720,23 @@ public class MusicPlaybackService extends Service implements
         }
     }
 
+    private void startAbLoopMonitorIfActive() {
+        handler.removeCallbacks(abLoopRunnable);
+        if (MyMediaPlayer.isAbLoopActive() && MyMediaPlayer.isPlaying()) {
+            handler.post(abLoopRunnable);
+        }
+    }
+
+    private void commitListeningSegment() {
+        if (listeningSegmentStartMs > 0L) {
+            long delta = SystemClock.elapsedRealtime() - listeningSegmentStartMs;
+            listeningSegmentStartMs = 0L;
+            if (delta > 1000L && delta < 6 * 3600_000L) {
+                prefs.addListeningDurationMs(delta);
+            }
+        }
+    }
+
     private void setPlayerVolumeSafe(float volume) {
         try {
             if (MyMediaPlayer.isPrepared()) {
@@ -810,8 +858,10 @@ public class MusicPlaybackService extends Service implements
 
     @Override
     public void onDestroy() {
+        commitListeningSegment();
         handler.removeCallbacks(sleepTimerRunnable);
         handler.removeCallbacks(crossfadeRunnable);
+        handler.removeCallbacks(abLoopRunnable);
         if (noisyReceiverRegistered) {
             try {
                 unregisterReceiver(noisyReceiver);

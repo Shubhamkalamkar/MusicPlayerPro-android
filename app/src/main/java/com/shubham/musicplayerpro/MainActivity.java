@@ -1,7 +1,11 @@
 package com.shubham.musicplayerpro;
 
 import android.Manifest;
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.app.RecoverableSecurityException;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.RingtoneManager;
@@ -25,6 +29,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -70,6 +77,7 @@ public class MainActivity extends AppCompatActivity implements
     private static final int TAB_ALBUMS = 4;
     private static final int TAB_ARTISTS = 5;
     private static final int TAB_RECENT = 6;
+    private static final int TAB_STATS = 7;
 
     private RecyclerView recyclerView;
     private LinearLayout emptyStateContainer;
@@ -90,6 +98,11 @@ public class MainActivity extends AppCompatActivity implements
     private TextView activePlaylistTitle;
     private ImageButton backPlaylistsBtn;
     private TextView playAllPlaylistBtn;
+
+    private LinearLayout statsSummaryCard;
+    private TextView statsListeningTime;
+    private TextView statsTotalPlays;
+    private TextView statsTopArtist;
 
     // Mini-player views
     private LinearLayout miniPlayerContainer;
@@ -119,6 +132,44 @@ public class MainActivity extends AppCompatActivity implements
     private boolean hasLoadedOnce = false;
     private int miniArtSizePx;
     private boolean reviewAttemptedThisSession = false;
+    private AudioModel pendingDeleteSong = null;
+
+    private final ActivityResultLauncher<IntentSenderRequest> deleteLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
+                if (result.getResultCode() == Activity.RESULT_OK && pendingDeleteSong != null) {
+                    handleSongDeletedFromStore(pendingDeleteSong);
+                }
+                pendingDeleteSong = null;
+            });
+
+    private final ActivityResultLauncher<String> exportBackupLauncher =
+            registerForActivityResult(new ActivityResultContracts.CreateDocument(), uri -> {
+                if (uri != null) {
+                    ioExecutor.execute(() -> {
+                        boolean ok = BackupRestoreHelper.exportToUri(getApplicationContext(), uri);
+                        uiHandler.post(() -> Toast.makeText(MainActivity.this,
+                                ok ? "Backup exported successfully" : "Failed to export backup",
+                                Toast.LENGTH_SHORT).show());
+                    });
+                }
+            });
+
+    private final ActivityResultLauncher<String[]> importBackupLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri != null) {
+                    ioExecutor.execute(() -> {
+                        String summary = BackupRestoreHelper.importFromUri(getApplicationContext(), uri);
+                        uiHandler.post(() -> {
+                            if (summary != null) {
+                                loadMusicAsync(false);
+                                Toast.makeText(MainActivity.this, summary, Toast.LENGTH_LONG).show();
+                            } else {
+                                Toast.makeText(MainActivity.this, "Invalid backup file", Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    });
+                }
+            });
 
     private final Runnable miniProgressRunnable = new Runnable() {
         @Override
@@ -183,6 +234,11 @@ public class MainActivity extends AppCompatActivity implements
         backPlaylistsBtn = findViewById(R.id.btn_back_playlists);
         playAllPlaylistBtn = findViewById(R.id.btn_play_all_playlist);
 
+        statsSummaryCard = findViewById(R.id.stats_summary_card);
+        statsListeningTime = findViewById(R.id.stats_listening_time);
+        statsTotalPlays = findViewById(R.id.stats_total_plays);
+        statsTopArtist = findViewById(R.id.stats_top_artist);
+
         miniPlayerContainer = findViewById(R.id.mini_player_container);
         miniProgressBar = findViewById(R.id.mini_progress_bar);
         miniAlbumArt = findViewById(R.id.mini_album_art);
@@ -202,6 +258,7 @@ public class MainActivity extends AppCompatActivity implements
         tabLayout.addTab(tabLayout.newTab().setText("Albums"));
         tabLayout.addTab(tabLayout.newTab().setText("Artists"));
         tabLayout.addTab(tabLayout.newTab().setText("Recent"));
+        tabLayout.addTab(tabLayout.newTab().setText("Stats"));
 
         tabLayout.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
             @Override
@@ -428,13 +485,16 @@ public class MainActivity extends AppCompatActivity implements
         grantPermissionBtn.setVisibility(View.GONE);
 
         if (currentTab == TAB_PLAYLISTS && activePlaylist == null) {
+            statsSummaryCard.setVisibility(View.GONE);
             showPlaylistsOverview();
             return;
         }
         if ((currentTab == TAB_FOLDERS || currentTab == TAB_ALBUMS || currentTab == TAB_ARTISTS) && activeGroup == null) {
+            statsSummaryCard.setVisibility(View.GONE);
             showGroupsOverview(currentTab);
             return;
         }
+        statsSummaryCard.setVisibility(currentTab == TAB_STATS ? View.VISIBLE : View.GONE);
 
         if (recyclerView.getAdapter() != songAdapter) {
             recyclerView.setAdapter(songAdapter);
@@ -482,6 +542,9 @@ public class MainActivity extends AppCompatActivity implements
                     base.add(match);
                 }
             }
+        } else if (currentTab == TAB_STATS) {
+            playlistSubheader.setVisibility(View.GONE);
+            base.addAll(buildTopPlayedSongsAndUpdateStatsCard());
         }
 
         displayedSongs.clear();
@@ -505,6 +568,8 @@ public class MainActivity extends AppCompatActivity implements
                 noMusicTextView.setText(R.string.no_favorites_found);
             } else if (currentTab == TAB_RECENT) {
                 noMusicTextView.setText("No recently played tracks yet.");
+            } else if (currentTab == TAB_STATS) {
+                noMusicTextView.setText("Play some tracks to see your Most Played stats!");
             } else if (currentTab == TAB_PLAYLISTS && activePlaylist != null) {
                 noMusicTextView.setText("This playlist is empty. Add songs from the 3-dot menu!");
             } else {
@@ -660,6 +725,8 @@ public class MainActivity extends AppCompatActivity implements
         TextView crossfadeValue = view.findViewById(R.id.setting_crossfade_value);
         SwitchMaterial dynamicThemeSwitch = view.findViewById(R.id.setting_dynamic_theme_switch);
         SwitchMaterial shakeSwitch = view.findViewById(R.id.setting_shake_skip_switch);
+        LinearLayout exportBackupRow = view.findViewById(R.id.setting_export_backup_row);
+        LinearLayout importBackupRow = view.findViewById(R.id.setting_import_backup_row);
 
         Runnable refreshLabels = () -> {
             int minSec = prefs.getMinDurationSeconds();
@@ -676,6 +743,16 @@ public class MainActivity extends AppCompatActivity implements
 
         shakeSwitch.setChecked(prefs.isShakeToSkipEnabled());
         shakeSwitch.setOnCheckedChangeListener((b, checked) -> prefs.setShakeToSkipEnabled(checked));
+
+        exportBackupRow.setOnClickListener(v -> {
+            dialog.dismiss();
+            exportBackupLauncher.launch("music_player_pro_backup.json");
+        });
+
+        importBackupRow.setOnClickListener(v -> {
+            dialog.dismiss();
+            importBackupLauncher.launch(new String[]{"application/json", "*/*"});
+        });
 
         minDurRow.setOnClickListener(v -> {
             String[] labels = {"Off (Show all)", "Under 15 seconds", "Under 30 seconds (Recommended)", "Under 60 seconds"};
@@ -999,6 +1076,7 @@ public class MainActivity extends AppCompatActivity implements
         options.add("Set as Ringtone");
         options.add("Share Track");
         options.add("Track Details");
+        options.add("Delete from Device");
 
         String[] items = options.toArray(new String[0]);
         new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
@@ -1041,9 +1119,116 @@ public class MainActivity extends AppCompatActivity implements
                         case "Track Details":
                             showSongDetailsDialog(song);
                             break;
+                        case "Delete from Device":
+                            confirmDeleteSong(song);
+                            break;
                     }
                 })
                 .show();
+    }
+
+    private ArrayList<AudioModel> buildTopPlayedSongsAndUpdateStatsCard() {
+        Map<String, Integer> counts = prefs.getAllSongPlayCounts();
+        Map<String, AudioModel> byPath = buildSongMap();
+        ArrayList<AudioModel> played = new ArrayList<>();
+        Map<String, Integer> artistTotals = new HashMap<>();
+
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            AudioModel song = byPath.get(e.getKey());
+            if (song != null && e.getValue() > 0) {
+                played.add(song);
+                String artist = song.getArtist();
+                Integer prev = artistTotals.get(artist);
+                artistTotals.put(artist, (prev != null ? prev : 0) + e.getValue());
+            }
+        }
+        Collections.sort(played, (a, b) -> Integer.compare(
+                prefs.getSongPlayCount(b.getPath()), prefs.getSongPlayCount(a.getPath())));
+        if (played.size() > 25) {
+            played = new ArrayList<>(played.subList(0, 25));
+        }
+
+        long totalMinutes = prefs.getTotalListeningMillis() / 60_000L;
+        long hours = totalMinutes / 60L;
+        long mins = totalMinutes % 60L;
+        statsListeningTime.setText(hours > 0 ? (hours + "h " + mins + "m") : (mins + "m"));
+        statsTotalPlays.setText(String.valueOf(prefs.getPlayCount()));
+
+        String topArtist = "—";
+        int bestArtistCount = 0;
+        for (Map.Entry<String, Integer> e : artistTotals.entrySet()) {
+            if (e.getValue() > bestArtistCount) {
+                bestArtistCount = e.getValue();
+                topArtist = e.getKey();
+            }
+        }
+        statsTopArtist.setText(topArtist);
+        return played;
+    }
+
+    private void confirmDeleteSong(AudioModel song) {
+        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                .setTitle("Delete Track")
+                .setMessage("Permanently delete \"" + song.getTitle() + "\" from your device?")
+                .setPositiveButton("Delete", (d, w) -> deleteSongFromDevice(song))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void deleteSongFromDevice(AudioModel song) {
+        Uri uri = song.getContentUri();
+        if (uri == null) {
+            Toast.makeText(this, "Cannot delete this file", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            pendingDeleteSong = song;
+            try {
+                PendingIntent pi = MediaStore.createDeleteRequest(
+                        getContentResolver(), Collections.singletonList(uri));
+                deleteLauncher.launch(new IntentSenderRequest.Builder(pi.getIntentSender()).build());
+            } catch (Exception e) {
+                pendingDeleteSong = null;
+                Toast.makeText(this, "Unable to delete track", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        try {
+            int rows = getContentResolver().delete(uri, null, null);
+            File f = new File(song.getPath());
+            boolean fileDeleted = !f.exists() || f.delete();
+            if (rows > 0 || fileDeleted) {
+                handleSongDeletedFromStore(song);
+            } else {
+                Toast.makeText(this, "Unable to delete track", Toast.LENGTH_SHORT).show();
+            }
+        } catch (SecurityException se) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && se instanceof RecoverableSecurityException) {
+                pendingDeleteSong = song;
+                IntentSender sender = ((RecoverableSecurityException) se).getUserAction().getActionIntent().getIntentSender();
+                deleteLauncher.launch(new IntentSenderRequest.Builder(sender).build());
+            } else {
+                Toast.makeText(this, "Permission denied to delete file", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void handleSongDeletedFromStore(AudioModel song) {
+        AudioModel current = MyMediaPlayer.getCurrentSong();
+        boolean wasCurrent = current != null && current.getPath().equals(song.getPath());
+        MyMediaPlayer.removeSongByPath(song.getPath());
+        if (wasCurrent) {
+            if (MyMediaPlayer.getQueue().isEmpty()) {
+                MusicPlaybackService.startAction(this, MusicPlaybackService.ACTION_STOP);
+            } else {
+                MusicPlaybackService.playIndex(this, MyMediaPlayer.currentIndex);
+            }
+        }
+        rawAllSongs.remove(song);
+        applyLibraryFilters();
+        refreshDisplayedList();
+        updateMiniPlayerUI();
+        Toast.makeText(this, "Deleted \"" + song.getTitle() + "\"", Toast.LENGTH_SHORT).show();
     }
 
     // PlaylistListener callbacks

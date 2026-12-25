@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.ViewHolder> {
@@ -19,6 +20,7 @@ public class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.ViewHolder> 
     public interface QueueListener {
         void onQueueItemClicked(int position);
         void onQueueItemRemoved(int position);
+        void onQueueItemMoved(int fromPosition, int toPosition);
     }
 
     private final ArrayList<AudioModel> queue = new ArrayList<>();
@@ -39,6 +41,17 @@ public class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.ViewHolder> 
             queue.addAll(items);
         }
         notifyDataSetChanged();
+    }
+
+    public void onItemMove(int fromPosition, int toPosition) {
+        if (fromPosition < 0 || toPosition < 0 || fromPosition >= queue.size() || toPosition >= queue.size()) {
+            return;
+        }
+        Collections.swap(queue, fromPosition, toPosition);
+        notifyItemMoved(fromPosition, toPosition);
+        if (listener != null) {
+            listener.onQueueItemMoved(fromPosition, toPosition);
+        }
     }
 
     @NonNull

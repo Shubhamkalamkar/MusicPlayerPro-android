@@ -2,6 +2,7 @@ package com.shubham.musicplayerpro;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
@@ -54,14 +55,46 @@ public class MusicPlayerLogicTest {
         assertEquals(3, MyMediaPlayer.getQueue().size());
         assertEquals(s3, MyMediaPlayer.getQueue().get(2));
 
-        assertFalse(MyMediaPlayer.removeFromQueue(1));
+        assertTrue(MyMediaPlayer.moveQueueItem(2, 0));
+        assertEquals(s3, MyMediaPlayer.getQueue().get(0));
+        assertEquals(2, MyMediaPlayer.currentIndex);
+
+        assertFalse(MyMediaPlayer.removeFromQueue(2));
         assertTrue(MyMediaPlayer.removeFromQueue(0));
-        assertEquals(0, MyMediaPlayer.currentIndex);
+        assertEquals(1, MyMediaPlayer.currentIndex);
     }
 
     @Test
-    public void lyricsHelper_parsesLrcTimestampsCleanly() {
+    public void lyricsHelper_parsesSyncedLrcAndFindsActiveLine() {
         String raw = "[ti:Midnight]\n[ar:Nova]\n[00:12.34]First line\n[00:18.00][01:02.50]Chorus line\n";
         assertEquals("First line\nChorus line", LyricsHelper.parseLrcText(raw));
+
+        ArrayList<LyricsHelper.LyricsLine> synced = LyricsHelper.parseSyncedLrc(raw);
+        assertEquals(3, synced.size());
+        assertEquals(12_340L, synced.get(0).timestampMs);
+        assertEquals("First line", synced.get(0).text);
+        assertEquals(62_500L, synced.get(2).timestampMs);
+
+        assertEquals(0, LyricsHelper.findActiveLineIndex(synced, 13_000L));
+        assertEquals(1, LyricsHelper.findActiveLineIndex(synced, 18_500L));
+        assertEquals(2, LyricsHelper.findActiveLineIndex(synced, 70_000L));
+    }
+
+    @Test
+    public void abLoop_validatesPointsAndClearsCleanly() {
+        MyMediaPlayer.clearAbLoop();
+        assertFalse(MyMediaPlayer.isAbLoopActive());
+
+        MyMediaPlayer.setAbLoopStartMs(10_000);
+        MyMediaPlayer.setAbLoopEndMs(10_200); // too close
+        assertFalse(MyMediaPlayer.isAbLoopActive());
+
+        MyMediaPlayer.setAbLoopEndMs(25_000);
+        assertTrue(MyMediaPlayer.isAbLoopActive());
+        assertEquals(10_000, MyMediaPlayer.getAbLoopStartMs());
+        assertEquals(25_000, MyMediaPlayer.getAbLoopEndMs());
+
+        MyMediaPlayer.clearAbLoop();
+        assertFalse(MyMediaPlayer.isAbLoopActive());
     }
 }

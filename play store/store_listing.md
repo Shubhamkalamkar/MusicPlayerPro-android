@@ -55,13 +55,20 @@
 
 ---
 
-## Release Notes ("What's New" — v2.1)
-- Added Folders, Albums, and Artists library tabs
-- Added Settings to hide short audio clips (<30s), hide unwanted folders, and configure Crossfade
-- Added 4x1 Home Screen Widget for instant playback control
-- Added Album-Art Swipe to Skip, Dynamic Player Colors, and Shake-to-Skip
-- Added offline Lyrics viewer (.lrc / embedded / custom), Song Info Editor, and Set as Ringtone
-- Added Google Play In-App Review support
+## Release Notes ("What's New" — v2.2)
+- Added Synced Karaoke-style .lrc Lyrics with auto-scroll & tap-to-seek
+- Added Ringtone Cutter with clip preview & direct Set as Ringtone
+- Added Drag-and-Drop Queue reordering, Save Queue as Playlist & Delete Track
+- Added Listening Stats tab (Time Listened, Total Plays, Top Artist, Most Played)
+- Added Driving / Car Mode with large controls & A-B Repeat Loop
+- Added Backup & Restore (.json) for playlists, favorites, lyrics & settings
+
+### Hindi Release Notes (`hi-IN` — v2.2)
+- सिंक्ड कराओके लिरिक्स (.lrc ऑटो-स्क्रॉल और टैप-टू-सीक) जोड़ा गया
+- क्लिप प्रीव्यू के साथ नया रिंगटोन कटर और सेट रिंगटोन फ़ीचर
+- क्यू ड्रैग-एंड-ड्रॉप रीऑर्डर, सेव क्यू एज़ प्लेलिस्ट और डिलीट ट्रैक
+- लिसनिंग स्टैट्स टैब (कुल समय, टॉप आर्टिस्ट और मोस्ट प्लेड गाने)
+- ड्राइविंग मोड (बड़े बटन), A-B रिपीट लूप और JSON बैकअप/रीस्टोर
 
 ---
 

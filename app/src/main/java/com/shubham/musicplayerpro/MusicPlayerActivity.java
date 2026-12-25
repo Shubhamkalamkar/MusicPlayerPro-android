@@ -2,18 +2,23 @@ package com.shubham.musicplayerpro;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.media.MediaPlayer;
+import android.media.RingtoneManager;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.GestureDetector;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -29,17 +34,22 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.slider.RangeSlider;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,9 +67,11 @@ public class MusicPlayerActivity extends AppCompatActivity implements
     private TextView sleepTimerBadge;
     private TextView labelSleepTimer;
     private TextView labelSpeed;
+    private TextView abLoopBtn;
 
     private SeekBar seekBar;
     private ImageButton backBtn;
+    private ImageButton drivingModeBtn;
     private ImageButton favoriteBtn;
     private ImageButton queueBtn;
     private ImageButton shuffleBtn;
@@ -76,6 +88,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements
     private LinearLayout actionSleepTimer;
     private LinearLayout actionSpeed;
     private LinearLayout actionLyrics;
+    private LinearLayout actionCutter;
     private LinearLayout actionAddPlaylist;
 
     private MusicPreferences prefs;
@@ -83,7 +96,11 @@ public class MusicPlayerActivity extends AppCompatActivity implements
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private boolean isUserSeeking = false;
     private int artSizePx;
+
     private QueueAdapter activeQueueAdapter;
+    private LyricsAdapter activeLyricsAdapter;
+    private RecyclerView activeLyricsRecycler;
+    private ArrayList<LyricsHelper.LyricsLine> activeSyncedLines;
 
     private SensorManager sensorManager;
     private Sensor accelerometer;
@@ -92,15 +109,21 @@ public class MusicPlayerActivity extends AppCompatActivity implements
     private final Runnable progressRunnable = new Runnable() {
         @Override
         public void run() {
+            int pos = MyMediaPlayer.getCurrentPositionSafe();
+            int dur = MyMediaPlayer.getDurationSafe();
             if (!isUserSeeking) {
-                int pos = MyMediaPlayer.getCurrentPositionSafe();
-                int dur = MyMediaPlayer.getDurationSafe();
                 if (dur > 0 && seekBar.getMax() != dur) {
                     seekBar.setMax(dur);
                     totalTimeTv.setText(TimeUtils.formatDuration(dur));
                 }
                 seekBar.setProgress(pos);
                 currentTimeTv.setText(TimeUtils.formatDuration(pos));
+            }
+            if (activeLyricsAdapter != null && activeSyncedLines != null && !activeSyncedLines.isEmpty()) {
+                int lineIdx = LyricsHelper.findActiveLineIndex(activeSyncedLines, pos);
+                if (activeLyricsAdapter.setActiveIndex(lineIdx) && lineIdx >= 0 && activeLyricsRecycler != null) {
+                    activeLyricsRecycler.smoothScrollToPosition(lineIdx);
+                }
             }
             if (MyMediaPlayer.isPlaying()) {
                 uiHandler.postDelayed(this, 250L);
@@ -140,9 +163,11 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         sleepTimerBadge = findViewById(R.id.sleep_timer_badge);
         labelSleepTimer = findViewById(R.id.label_sleep_timer);
         labelSpeed = findViewById(R.id.label_speed);
+        abLoopBtn = findViewById(R.id.btn_ab_loop);
 
         seekBar = findViewById(R.id.seek_bar);
         backBtn = findViewById(R.id.btn_back);
+        drivingModeBtn = findViewById(R.id.btn_driving_mode);
         favoriteBtn = findViewById(R.id.btn_favorite_player);
         queueBtn = findViewById(R.id.btn_queue);
         shuffleBtn = findViewById(R.id.btn_shuffle);
@@ -159,6 +184,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         actionSleepTimer = findViewById(R.id.action_sleep_timer);
         actionSpeed = findViewById(R.id.action_speed);
         actionLyrics = findViewById(R.id.action_lyrics);
+        actionCutter = findViewById(R.id.action_cutter);
         actionAddPlaylist = findViewById(R.id.action_add_playlist);
 
         titleTv.setSelected(true);
@@ -166,6 +192,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements
 
     private void setupListeners() {
         backBtn.setOnClickListener(v -> finish());
+        drivingModeBtn.setOnClickListener(v -> startActivity(new Intent(this, DrivingModeActivity.class)));
 
         pausePlayBtn.setOnClickListener(v ->
                 MusicPlaybackService.startAction(this, MusicPlaybackService.ACTION_TOGGLE_PLAY_PAUSE));
@@ -178,6 +205,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements
 
         replay10Btn.setOnClickListener(v -> quickSeekBy(-10_000));
         forward10Btn.setOnClickListener(v -> quickSeekBy(10_000));
+        abLoopBtn.setOnClickListener(v -> handleAbLoopClick());
 
         favoriteBtn.setOnClickListener(v -> {
             AudioModel song = MyMediaPlayer.getCurrentSong();
@@ -231,7 +259,45 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         actionSleepTimer.setOnClickListener(v -> showSleepTimerDialog());
         actionSpeed.setOnClickListener(v -> showSpeedDialog());
         actionLyrics.setOnClickListener(v -> showLyricsBottomSheet());
+        actionCutter.setOnClickListener(v -> showRingtoneCutterBottomSheet(MyMediaPlayer.getCurrentSong()));
         actionAddPlaylist.setOnClickListener(v -> showAddCurrentToPlaylistDialog());
+    }
+
+    private void handleAbLoopClick() {
+        if (!MyMediaPlayer.isPrepared()) return;
+        int pos = MyMediaPlayer.getCurrentPositionSafe();
+        if (MyMediaPlayer.isAbLoopActive()) {
+            MyMediaPlayer.clearAbLoop();
+            MusicPlaybackService.startAction(this, MusicPlaybackService.ACTION_REFRESH_AB_LOOP);
+            Toast.makeText(this, "A-B Loop cleared", Toast.LENGTH_SHORT).show();
+        } else if (MyMediaPlayer.getAbLoopStartMs() < 0) {
+            MyMediaPlayer.setAbLoopStartMs(pos);
+            Toast.makeText(this, "Point A set at " + TimeUtils.formatDuration(pos), Toast.LENGTH_SHORT).show();
+        } else {
+            if (pos <= MyMediaPlayer.getAbLoopStartMs() + 1000) {
+                Toast.makeText(this, "Point B must be after Point A", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            MyMediaPlayer.setAbLoopEndMs(pos);
+            MusicPlaybackService.startAction(this, MusicPlaybackService.ACTION_REFRESH_AB_LOOP);
+            Toast.makeText(this, "Looping A-B", Toast.LENGTH_SHORT).show();
+        }
+        updateAbLoopUI();
+    }
+
+    private void updateAbLoopUI() {
+        int activeColor = ContextCompat.getColor(this, R.color.accent_primary);
+        int inactiveColor = ContextCompat.getColor(this, R.color.text_secondary);
+        if (MyMediaPlayer.isAbLoopActive()) {
+            abLoopBtn.setText("A-B ON");
+            abLoopBtn.setTextColor(activeColor);
+        } else if (MyMediaPlayer.getAbLoopStartMs() >= 0) {
+            abLoopBtn.setText("A→B?");
+            abLoopBtn.setTextColor(activeColor);
+        } else {
+            abLoopBtn.setText("A-B");
+            abLoopBtn.setTextColor(inactiveColor);
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -298,6 +364,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         updatePlayPauseButton();
         updateFavoriteIcon(song);
         updateShuffleRepeatUI();
+        updateAbLoopUI();
         updateSpeedLabel();
         updateSleepTimerUI(MyMediaPlayer.getRemainingSleepMillis(), MyMediaPlayer.isStopAfterCurrentTrack());
     }
@@ -394,7 +461,10 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         dialog.setContentView(sheetView);
         EdgeToEdgeHelper.applyBottomInsets(sheetView);
 
+        TextView headerTitle = sheetView.findViewById(R.id.lyrics_header_title);
         TextView subtitleTv = sheetView.findViewById(R.id.lyrics_song_subtitle);
+        RecyclerView syncedRv = sheetView.findViewById(R.id.lyrics_synced_recycler);
+        View plainScroll = sheetView.findViewById(R.id.lyrics_plain_scroll);
         TextView bodyTv = sheetView.findViewById(R.id.lyrics_body_text);
         TextView editBtn = sheetView.findViewById(R.id.btn_edit_lyrics);
 
@@ -402,12 +472,35 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         bodyTv.setText("Loading lyrics…");
 
         bgExecutor.execute(() -> {
-            String lyrics = LyricsHelper.loadLyrics(getApplicationContext(), song);
+            ArrayList<LyricsHelper.LyricsLine> synced = LyricsHelper.loadSyncedLyrics(getApplicationContext(), song);
+            String plain = synced.isEmpty() ? LyricsHelper.loadLyrics(getApplicationContext(), song) : null;
             uiHandler.post(() -> {
-                if (lyrics == null || lyrics.trim().isEmpty()) {
-                    bodyTv.setText("No lyrics found for this track.\n\nTip: Place a matching .lrc file next to your MP3, or tap EDIT above to paste & save lyrics offline.");
+                if (!dialog.isShowing()) return;
+                if (!synced.isEmpty()) {
+                    headerTitle.setText("Synced Lyrics (Tap line to seek)");
+                    plainScroll.setVisibility(View.GONE);
+                    syncedRv.setVisibility(View.VISIBLE);
+                    syncedRv.setLayoutManager(new LinearLayoutManager(this));
+                    activeSyncedLines = synced;
+                    activeLyricsRecycler = syncedRv;
+                    activeLyricsAdapter = new LyricsAdapter(this, synced, line -> {
+                        MusicPlaybackService.seekTo(this, (int) line.timestampMs);
+                        Toast.makeText(this, "Seeked to " + TimeUtils.formatDuration(line.timestampMs), Toast.LENGTH_SHORT).show();
+                    });
+                    syncedRv.setAdapter(activeLyricsAdapter);
+                    int idx = LyricsHelper.findActiveLineIndex(synced, MyMediaPlayer.getCurrentPositionSafe());
+                    activeLyricsAdapter.setActiveIndex(idx);
+                    if (idx >= 0) syncedRv.scrollToPosition(idx);
+                } else if (plain != null && !plain.trim().isEmpty()) {
+                    headerTitle.setText(R.string.lyrics_title);
+                    syncedRv.setVisibility(View.GONE);
+                    plainScroll.setVisibility(View.VISIBLE);
+                    bodyTv.setText(plain);
                 } else {
-                    bodyTv.setText(lyrics);
+                    headerTitle.setText(R.string.lyrics_title);
+                    syncedRv.setVisibility(View.GONE);
+                    plainScroll.setVisibility(View.VISIBLE);
+                    bodyTv.setText("No lyrics found for this track.\n\nTip: Place a matching .lrc file next to your MP3 (supports synced timestamps!), or tap EDIT above to paste & save lyrics offline.");
                 }
             });
         });
@@ -417,16 +510,21 @@ public class MusicPlayerActivity extends AppCompatActivity implements
             showEditLyricsDialog(song);
         });
 
+        dialog.setOnDismissListener(d -> {
+            activeLyricsAdapter = null;
+            activeLyricsRecycler = null;
+            activeSyncedLines = null;
+        });
+
         dialog.show();
     }
 
     private void showEditLyricsDialog(AudioModel song) {
         EditText input = new EditText(this);
-        input.setHint("Paste or type lyrics here…");
-        String existing = LyricsHelper.loadLyrics(this, song);
-        if (existing != null) {
-            input.setText(existing);
-        }
+        input.setHint("Paste plain or .lrc timestamped lyrics…");
+        String existing = prefs.getCustomLyrics(song.getPath());
+        if (existing == null) existing = LyricsHelper.loadLyrics(this, song);
+        if (existing != null) input.setText(existing);
         input.setMinLines(5);
         input.setMaxLines(12);
         input.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
@@ -449,6 +547,133 @@ public class MusicPlayerActivity extends AppCompatActivity implements
                 .show();
     }
 
+    private void showRingtoneCutterBottomSheet(AudioModel song) {
+        if (song == null) return;
+        long totalMs = song.getDurationMs() > 0 ? song.getDurationMs() : MyMediaPlayer.getDurationSafe();
+        float totalSec = Math.max(5f, totalMs / 1000f);
+        if (totalSec < 3f) {
+            Toast.makeText(this, "Track is too short to trim", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        View view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_ringtone_cutter, null);
+        dialog.setContentView(view);
+        EdgeToEdgeHelper.applyBottomInsets(view);
+
+        TextView songTv = view.findViewById(R.id.cutter_song_title);
+        TextView startLabel = view.findViewById(R.id.cutter_start_label);
+        TextView durLabel = view.findViewById(R.id.cutter_duration_label);
+        TextView endLabel = view.findViewById(R.id.cutter_end_label);
+        RangeSlider rangeSlider = view.findViewById(R.id.cutter_range_slider);
+        MaterialButton previewBtn = view.findViewById(R.id.btn_preview_cut);
+        MaterialButton saveBtn = view.findViewById(R.id.btn_save_ringtone);
+
+        songTv.setText(song.getTitle());
+        float initialEnd = Math.min(totalSec, 30f);
+        rangeSlider.setValueFrom(0f);
+        rangeSlider.setValueTo(totalSec);
+        rangeSlider.setValues(0f, initialEnd);
+        rangeSlider.setMinSeparationValue(2f);
+
+        Runnable updateRangeLabels = () -> {
+            List<Float> vals = rangeSlider.getValues();
+            long sMs = (long) (vals.get(0) * 1000f);
+            long eMs = (long) (vals.get(1) * 1000f);
+            startLabel.setText("Start: " + TimeUtils.formatDuration(sMs));
+            endLabel.setText("End: " + TimeUtils.formatDuration(eMs));
+            durLabel.setText("Clip: " + Math.max(1, (eMs - sMs) / 1000L) + "s");
+        };
+        updateRangeLabels.run();
+        rangeSlider.addOnChangeListener((slider, value, fromUser) -> updateRangeLabels.run());
+
+        final MediaPlayer[] previewPlayer = new MediaPlayer[1];
+        final Runnable[] stopPreviewTask = new Runnable[1];
+
+        Runnable releasePreview = () -> {
+            if (stopPreviewTask[0] != null) uiHandler.removeCallbacks(stopPreviewTask[0]);
+            if (previewPlayer[0] != null) {
+                try {
+                    previewPlayer[0].stop();
+                } catch (Exception ignored) {
+                }
+                try {
+                    previewPlayer[0].release();
+                } catch (Exception ignored) {
+                }
+                previewPlayer[0] = null;
+            }
+            previewBtn.setText("Preview Clip");
+        };
+
+        previewBtn.setOnClickListener(v -> {
+            if (previewPlayer[0] != null) {
+                releasePreview.run();
+                return;
+            }
+            if (MyMediaPlayer.isPlaying()) {
+                MusicPlaybackService.startAction(this, MusicPlaybackService.ACTION_TOGGLE_PLAY_PAUSE);
+            }
+            List<Float> vals = rangeSlider.getValues();
+            int startMs = (int) (vals.get(0) * 1000f);
+            int endMs = (int) (vals.get(1) * 1000f);
+            try {
+                MediaPlayer mp = new MediaPlayer();
+                mp.setDataSource(song.getPath());
+                mp.prepare();
+                mp.seekTo(startMs);
+                mp.start();
+                previewPlayer[0] = mp;
+                previewBtn.setText("Stop Preview");
+                stopPreviewTask[0] = releasePreview;
+                uiHandler.postDelayed(stopPreviewTask[0], Math.max(1000L, endMs - startMs));
+            } catch (Exception e) {
+                Toast.makeText(this, "Cannot preview clip", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        saveBtn.setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(this)) {
+                new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                        .setTitle("Allow Modify System Settings")
+                        .setMessage("To set the trimmed clip as your ringtone, please allow Modify System Settings for Music Player Pro.")
+                        .setPositiveButton("Open Settings", (d, w) -> {
+                            Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
+                            intent.setData(Uri.parse("package:" + getPackageName()));
+                            startActivity(intent);
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+                return;
+            }
+            releasePreview.run();
+            List<Float> vals = rangeSlider.getValues();
+            long startMs = (long) (vals.get(0) * 1000f);
+            long endMs = (long) (vals.get(1) * 1000f);
+            saveBtn.setEnabled(false);
+            saveBtn.setText("Cutting…");
+            bgExecutor.execute(() -> {
+                try {
+                    Uri ringtoneUri = AudioTrimmerHelper.trimToRingtone(getApplicationContext(), song, startMs, endMs);
+                    RingtoneManager.setActualDefaultRingtoneUri(getApplicationContext(), RingtoneManager.TYPE_RINGTONE, ringtoneUri);
+                    uiHandler.post(() -> {
+                        dialog.dismiss();
+                        Toast.makeText(this, "Ringtone trimmed & set!", Toast.LENGTH_LONG).show();
+                    });
+                } catch (Exception e) {
+                    uiHandler.post(() -> {
+                        saveBtn.setEnabled(true);
+                        saveBtn.setText("Cut & Set Ringtone");
+                        Toast.makeText(this, "Trim failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    });
+                }
+            });
+        });
+
+        dialog.setOnDismissListener(d -> releasePreview.run());
+        dialog.show();
+    }
+
     private void showQueueBottomSheet() {
         BottomSheetDialog dialog = new BottomSheetDialog(this);
         View sheetView = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_queue, null);
@@ -456,6 +681,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         EdgeToEdgeHelper.applyBottomInsets(sheetView);
 
         TextView title = sheetView.findViewById(R.id.queue_sheet_title);
+        TextView saveAsPlaylistBtn = sheetView.findViewById(R.id.btn_save_queue_playlist);
         RecyclerView rv = sheetView.findViewById(R.id.queue_recycler_view);
         ArrayList<AudioModel> queue = MyMediaPlayer.getQueue();
         title.setText(getString(R.string.up_next) + " (" + queue.size() + ")");
@@ -475,14 +701,74 @@ public class MusicPlayerActivity extends AppCompatActivity implements
                     title.setText(getString(R.string.up_next) + " (" + updated.size() + ")");
                 }
             }
+
+            @Override
+            public void onQueueItemMoved(int fromPosition, int toPosition) {
+                MyMediaPlayer.moveQueueItem(fromPosition, toPosition);
+            }
         });
         rv.setAdapter(activeQueueAdapter);
+
+        ItemTouchHelper touchHelper = new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(
+                ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0) {
+            @Override
+            public boolean onMove(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder,
+                                  @NonNull RecyclerView.ViewHolder target) {
+                int from = viewHolder.getAdapterPosition();
+                int to = target.getAdapterPosition();
+                if (from != RecyclerView.NO_POSITION && to != RecyclerView.NO_POSITION) {
+                    activeQueueAdapter.onItemMove(from, to);
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public void onSwiped(@NonNull RecyclerView.ViewHolder viewHolder, int direction) {}
+        });
+        touchHelper.attachToRecyclerView(rv);
+
         if (MyMediaPlayer.currentIndex >= 0 && MyMediaPlayer.currentIndex < queue.size()) {
             rv.scrollToPosition(MyMediaPlayer.currentIndex);
         }
 
+        saveAsPlaylistBtn.setOnClickListener(v -> showSaveQueueAsPlaylistDialog());
+
         dialog.setOnDismissListener(d -> activeQueueAdapter = null);
         dialog.show();
+    }
+
+    private void showSaveQueueAsPlaylistDialog() {
+        ArrayList<AudioModel> queue = MyMediaPlayer.getQueue();
+        if (queue.isEmpty()) return;
+
+        EditText input = new EditText(this);
+        input.setHint("Playlist name");
+        input.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        input.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                .setTitle("Save Queue as Playlist")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "Enter a playlist name", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    PlaylistModel created = prefs.createPlaylist(name);
+                    for (AudioModel s : queue) {
+                        prefs.addSongToPlaylist(created.getId(), s.getPath());
+                    }
+                    Toast.makeText(this, "Saved " + queue.size() + " tracks to " + created.getName(), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void showEqualizerBottomSheet() {

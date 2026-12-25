@@ -32,6 +32,12 @@
         </activity>
 
         <activity
+            android:name=".DrivingModeActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".MusicPlayerActivity"
             android:exported="false"
             android:launchMode="singleTop" />

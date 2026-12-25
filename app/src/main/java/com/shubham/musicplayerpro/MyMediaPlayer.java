@@ -32,6 +32,8 @@ public class MyMediaPlayer {
     private static boolean prepared = false;
     private static boolean stopAfterCurrentTrack = false;
     private static long sleepTimerEndElapsedMs = 0L;
+    private static int abLoopStartMs = -1;
+    private static int abLoopEndMs = -1;
 
     private static final ArrayList<AudioModel> librarySongs = new ArrayList<>();
     private static final ArrayList<AudioModel> playbackQueue = new ArrayList<>();
@@ -234,6 +236,78 @@ public class MyMediaPlayer {
         }
         notifyQueueChanged();
         return true;
+    }
+
+    public static synchronized boolean moveQueueItem(int fromIndex, int toIndex) {
+        if (fromIndex < 0 || fromIndex >= playbackQueue.size()
+                || toIndex < 0 || toIndex >= playbackQueue.size()
+                || fromIndex == toIndex) {
+            return false;
+        }
+        AudioModel moved = playbackQueue.remove(fromIndex);
+        playbackQueue.add(toIndex, moved);
+        if (currentIndex == fromIndex) {
+            currentIndex = toIndex;
+        } else if (fromIndex < currentIndex && toIndex >= currentIndex) {
+            currentIndex--;
+        } else if (fromIndex > currentIndex && toIndex <= currentIndex) {
+            currentIndex++;
+        }
+        notifyQueueChanged();
+        return true;
+    }
+
+    public static synchronized boolean removeSongByPath(String path) {
+        if (path == null) return false;
+        boolean removed = false;
+        for (int i = playbackQueue.size() - 1; i >= 0; i--) {
+            if (path.equals(playbackQueue.get(i).getPath())) {
+                playbackQueue.remove(i);
+                if (i < currentIndex) {
+                    currentIndex--;
+                } else if (i == currentIndex) {
+                    if (currentIndex >= playbackQueue.size()) {
+                        currentIndex = playbackQueue.size() - 1;
+                    }
+                }
+                removed = true;
+            }
+        }
+        if (playbackQueue.isEmpty()) {
+            currentIndex = -1;
+        }
+        if (removed) {
+            notifyQueueChanged();
+        }
+        return removed;
+    }
+
+    public static int getAbLoopStartMs() {
+        return abLoopStartMs;
+    }
+
+    public static int getAbLoopEndMs() {
+        return abLoopEndMs;
+    }
+
+    public static boolean isAbLoopActive() {
+        return abLoopStartMs >= 0 && abLoopEndMs > abLoopStartMs;
+    }
+
+    public static void setAbLoopStartMs(int startMs) {
+        abLoopStartMs = Math.max(0, startMs);
+        abLoopEndMs = -1;
+    }
+
+    public static void setAbLoopEndMs(int endMs) {
+        if (abLoopStartMs >= 0 && endMs > abLoopStartMs + 500) {
+            abLoopEndMs = endMs;
+        }
+    }
+
+    public static void clearAbLoop() {
+        abLoopStartMs = -1;
+        abLoopEndMs = -1;
     }
 
     public static synchronized void pushShuffleHistory(int index) {

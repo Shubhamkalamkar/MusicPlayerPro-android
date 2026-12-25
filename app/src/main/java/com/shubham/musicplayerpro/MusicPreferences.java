@@ -38,6 +38,8 @@ public class MusicPreferences {
     private static final String KEY_CUSTOM_LYRICS_JSON = "custom_lyrics_json";
     private static final String KEY_PLAY_COUNT = "total_play_count";
     private static final String KEY_LAST_REVIEW_MS = "last_review_prompt_ms";
+    private static final String KEY_SONG_PLAY_COUNTS_JSON = "song_play_counts_json";
+    private static final String KEY_TOTAL_LISTENING_MS = "total_listening_ms";
 
     public static final int REPEAT_OFF = 0;
     public static final int REPEAT_ALL = 1;
@@ -457,5 +459,95 @@ public class MusicPreferences {
 
     public void markReviewPrompted() {
         prefs.edit().putLong(KEY_LAST_REVIEW_MS, System.currentTimeMillis()).apply();
+    }
+
+    // Listening Stats
+    public void recordSongPlayStats(String path) {
+        if (path == null || path.isEmpty()) return;
+        try {
+            JSONObject root = new JSONObject(prefs.getString(KEY_SONG_PLAY_COUNTS_JSON, "{}"));
+            int cur = root.optInt(path, 0) + 1;
+            root.put(path, cur);
+            prefs.edit().putString(KEY_SONG_PLAY_COUNTS_JSON, root.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public int getSongPlayCount(String path) {
+        if (path == null || path.isEmpty()) return 0;
+        try {
+            JSONObject root = new JSONObject(prefs.getString(KEY_SONG_PLAY_COUNTS_JSON, "{}"));
+            return root.optInt(path, 0);
+        } catch (JSONException e) {
+            return 0;
+        }
+    }
+
+    public java.util.Map<String, Integer> getAllSongPlayCounts() {
+        java.util.Map<String, Integer> map = new java.util.HashMap<>();
+        try {
+            JSONObject root = new JSONObject(prefs.getString(KEY_SONG_PLAY_COUNTS_JSON, "{}"));
+            java.util.Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                map.put(k, root.optInt(k, 0));
+            }
+        } catch (JSONException ignored) {
+        }
+        return map;
+    }
+
+    public void addListeningDurationMs(long deltaMs) {
+        if (deltaMs <= 0) return;
+        long total = prefs.getLong(KEY_TOTAL_LISTENING_MS, 0L) + deltaMs;
+        prefs.edit().putLong(KEY_TOTAL_LISTENING_MS, total).apply();
+    }
+
+    public long getTotalListeningMillis() {
+        return Math.max(0L, prefs.getLong(KEY_TOTAL_LISTENING_MS, 0L));
+    }
+
+    // Backup / Restore raw JSON accessors
+    public String getTagOverridesJson() {
+        return prefs.getString(KEY_TAG_OVERRIDES_JSON, "{}");
+    }
+
+    public void mergeTagOverridesJson(JSONObject incoming) {
+        if (incoming == null) return;
+        try {
+            JSONObject current = new JSONObject(getTagOverridesJson());
+            java.util.Iterator<String> keys = incoming.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                current.put(k, incoming.getJSONObject(k));
+            }
+            prefs.edit().putString(KEY_TAG_OVERRIDES_JSON, current.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public String getCustomLyricsJson() {
+        return prefs.getString(KEY_CUSTOM_LYRICS_JSON, "{}");
+    }
+
+    public void mergeCustomLyricsJson(JSONObject incoming) {
+        if (incoming == null) return;
+        try {
+            JSONObject current = new JSONObject(getCustomLyricsJson());
+            java.util.Iterator<String> keys = incoming.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                current.put(k, incoming.getString(k));
+            }
+            prefs.edit().putString(KEY_CUSTOM_LYRICS_JSON, current.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void addFavoritesBatch(List<String> paths) {
+        if (paths == null || paths.isEmpty()) return;
+        Set<String> favs = getFavoritePaths();
+        favs.addAll(paths);
+        prefs.edit().putStringSet(KEY_FAVORITES, favs).apply();
     }
 }
