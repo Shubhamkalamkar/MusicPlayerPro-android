@@ -14,4 +14,7 @@
     <string name="equalizer">Equalizer</string>
     <string name="up_next">Up Next Queue</string>
     <string name="playback_speed">Speed</string>
+    <string name="settings_title">Player Settings</string>
+    <string name="lyrics_title">Lyrics</string>
+    <string name="widget_description">Control Music Player Pro playback right from your home screen</string>
 </resources>

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,6 +14,7 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -30,14 +32,21 @@ import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.google.android.material.tabs.TabLayout;
+import com.google.android.play.core.review.ReviewInfo;
+import com.google.android.play.core.review.ReviewManager;
+import com.google.android.play.core.review.ReviewManagerFactory;
+import com.google.android.gms.tasks.Task;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +57,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends AppCompatActivity implements
         MusicListAdapter.SongActionListener,
         PlaylistAdapter.PlaylistListener,
+        LibraryGroupAdapter.GroupClickListener,
         MyMediaPlayer.PlaybackListener {
 
     private static final int REQ_AUDIO_PERMISSION = 123;
@@ -56,7 +66,10 @@ public class MainActivity extends AppCompatActivity implements
     private static final int TAB_SONGS = 0;
     private static final int TAB_FAVORITES = 1;
     private static final int TAB_PLAYLISTS = 2;
-    private static final int TAB_RECENT = 3;
+    private static final int TAB_FOLDERS = 3;
+    private static final int TAB_ALBUMS = 4;
+    private static final int TAB_ARTISTS = 5;
+    private static final int TAB_RECENT = 6;
 
     private RecyclerView recyclerView;
     private LinearLayout emptyStateContainer;
@@ -69,6 +82,7 @@ public class MainActivity extends AppCompatActivity implements
     private ImageButton refreshBtn;
     private ImageButton sortBtn;
     private ImageButton newPlaylistBtn;
+    private ImageButton settingsBtn;
     private ProgressBar loadingSpinner;
     private TabLayout tabLayout;
 
@@ -90,7 +104,9 @@ public class MainActivity extends AppCompatActivity implements
     private MusicPreferences prefs;
     private MusicListAdapter songAdapter;
     private PlaylistAdapter playlistAdapter;
+    private LibraryGroupAdapter groupAdapter;
 
+    private final ArrayList<AudioModel> rawAllSongs = new ArrayList<>();
     private final ArrayList<AudioModel> allSongs = new ArrayList<>();
     private final ArrayList<AudioModel> displayedSongs = new ArrayList<>();
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
@@ -99,8 +115,10 @@ public class MainActivity extends AppCompatActivity implements
     private int currentTab = TAB_SONGS;
     private String searchQuery = "";
     private PlaylistModel activePlaylist = null;
+    private LibraryGroupModel activeGroup = null;
     private boolean hasLoadedOnce = false;
     private int miniArtSizePx;
+    private boolean reviewAttemptedThisSession = false;
 
     private final Runnable miniProgressRunnable = new Runnable() {
         @Override
@@ -131,6 +149,7 @@ public class MainActivity extends AppCompatActivity implements
 
         songAdapter = new MusicListAdapter(new ArrayList<>(), this, this);
         playlistAdapter = new PlaylistAdapter(new ArrayList<>(), this);
+        groupAdapter = new LibraryGroupAdapter(this, new ArrayList<>(), this);
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
         recyclerView.setAdapter(songAdapter);
 
@@ -155,6 +174,7 @@ public class MainActivity extends AppCompatActivity implements
         refreshBtn = findViewById(R.id.btn_refresh);
         sortBtn = findViewById(R.id.btn_sort);
         newPlaylistBtn = findViewById(R.id.btn_new_playlist);
+        settingsBtn = findViewById(R.id.btn_settings);
         loadingSpinner = findViewById(R.id.loading_spinner);
         tabLayout = findViewById(R.id.tab_layout);
 
@@ -178,15 +198,17 @@ public class MainActivity extends AppCompatActivity implements
         tabLayout.addTab(tabLayout.newTab().setText("Songs"));
         tabLayout.addTab(tabLayout.newTab().setText("Favorites"));
         tabLayout.addTab(tabLayout.newTab().setText("Playlists"));
+        tabLayout.addTab(tabLayout.newTab().setText("Folders"));
+        tabLayout.addTab(tabLayout.newTab().setText("Albums"));
+        tabLayout.addTab(tabLayout.newTab().setText("Artists"));
         tabLayout.addTab(tabLayout.newTab().setText("Recent"));
 
         tabLayout.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
             @Override
             public void onTabSelected(TabLayout.Tab tab) {
                 currentTab = tab.getPosition();
-                if (currentTab != TAB_PLAYLISTS) {
-                    activePlaylist = null;
-                }
+                activePlaylist = null;
+                activeGroup = null;
                 refreshDisplayedList();
             }
 
@@ -195,8 +217,9 @@ public class MainActivity extends AppCompatActivity implements
 
             @Override
             public void onTabReselected(TabLayout.Tab tab) {
-                if (tab.getPosition() == TAB_PLAYLISTS && activePlaylist != null) {
+                if (activePlaylist != null || activeGroup != null) {
                     activePlaylist = null;
+                    activeGroup = null;
                     refreshDisplayedList();
                 }
             }
@@ -230,14 +253,17 @@ public class MainActivity extends AppCompatActivity implements
         });
         sortBtn.setOnClickListener(v -> showSortDialog());
         newPlaylistBtn.setOnClickListener(v -> showCreatePlaylistDialog(null));
+        settingsBtn.setOnClickListener(v -> showSettingsBottomSheet());
+
         activePlaylistTitle.setOnClickListener(v -> {
-            if (activePlaylist != null) {
+            if (currentTab == TAB_PLAYLISTS && activePlaylist != null) {
                 showRenamePlaylistDialog(activePlaylist);
             }
         });
 
         backPlaylistsBtn.setOnClickListener(v -> {
             activePlaylist = null;
+            activeGroup = null;
             refreshDisplayedList();
         });
 
@@ -275,8 +301,9 @@ public class MainActivity extends AppCompatActivity implements
                     searchInput.setText("");
                     return;
                 }
-                if (currentTab == TAB_PLAYLISTS && activePlaylist != null) {
+                if (activePlaylist != null || activeGroup != null) {
                     activePlaylist = null;
+                    activeGroup = null;
                     refreshDisplayedList();
                     return;
                 }
@@ -297,31 +324,6 @@ public class MainActivity extends AppCompatActivity implements
         MyMediaPlayer.setQueue(pool, startIdx);
         MusicPlaybackService.playIndex(this, startIdx);
         openPlayerActivity();
-    }
-
-    private void showRenamePlaylistDialog(PlaylistModel playlist) {
-        EditText input = new EditText(this);
-        input.setText(playlist.getName());
-        input.setSelection(playlist.getName().length());
-        input.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        LinearLayout container = new LinearLayout(this);
-        container.setPadding(pad, pad / 2, pad, 0);
-        container.addView(input, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
-                .setTitle("Rename Playlist")
-                .setView(container)
-                .setPositiveButton("Save", (d, w) -> {
-                    String name = input.getText().toString().trim();
-                    if (prefs.renamePlaylist(playlist.getId(), name)) {
-                        activePlaylist.setName(name);
-                        refreshDisplayedList();
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
     }
 
     private void loadMusicAsync(boolean showRefreshToast) {
@@ -376,7 +378,9 @@ public class MainActivity extends AppCompatActivity implements
                         long dateAdded = dateCol >= 0 ? cursor.getLong(dateCol) : 0L;
                         long sizeBytes = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0L;
 
-                        loaded.add(new AudioModel(id, path, title, artist, album, albumId, durationMs, dateAdded, sizeBytes));
+                        AudioModel song = new AudioModel(id, path, title, artist, album, albumId, durationMs, dateAdded, sizeBytes);
+                        prefs.applyTagOverride(song);
+                        loaded.add(song);
                     }
                 }
             } catch (Exception ignored) {
@@ -385,9 +389,9 @@ public class MainActivity extends AppCompatActivity implements
             uiHandler.post(() -> {
                 loadingSpinner.setVisibility(View.GONE);
                 hasLoadedOnce = true;
-                allSongs.clear();
-                allSongs.addAll(loaded);
-                MyMediaPlayer.setLibrarySongs(allSongs);
+                rawAllSongs.clear();
+                rawAllSongs.addAll(loaded);
+                applyLibraryFilters();
                 MyMediaPlayer.restoreSavedSessionIfIdle(MainActivity.this, allSongs);
                 refreshDisplayedList();
                 updateMiniPlayerUI();
@@ -400,6 +404,22 @@ public class MainActivity extends AppCompatActivity implements
         });
     }
 
+    private void applyLibraryFilters() {
+        long minDurationMs = prefs.getMinDurationSeconds() * 1000L;
+        Set<String> hiddenFolders = prefs.getHiddenFolders();
+        allSongs.clear();
+        for (AudioModel s : rawAllSongs) {
+            if (minDurationMs > 0 && s.getDurationMs() > 0 && s.getDurationMs() < minDurationMs) {
+                continue;
+            }
+            if (!hiddenFolders.isEmpty() && hiddenFolders.contains(s.getFolderPath())) {
+                continue;
+            }
+            allSongs.add(s);
+        }
+        MyMediaPlayer.setLibrarySongs(allSongs);
+    }
+
     private void refreshDisplayedList() {
         if (!checkAudioPermission()) {
             showPermissionState(false);
@@ -408,28 +428,11 @@ public class MainActivity extends AppCompatActivity implements
         grantPermissionBtn.setVisibility(View.GONE);
 
         if (currentTab == TAB_PLAYLISTS && activePlaylist == null) {
-            playlistSubheader.setVisibility(View.GONE);
-            ArrayList<PlaylistModel> playlists = prefs.getPlaylists();
-            ArrayList<PlaylistModel> filteredPlaylists = new ArrayList<>();
-            String q = searchQuery.toLowerCase(Locale.getDefault());
-            for (PlaylistModel p : playlists) {
-                if (q.isEmpty() || p.getName().toLowerCase(Locale.getDefault()).contains(q)) {
-                    filteredPlaylists.add(p);
-                }
-            }
-            if (recyclerView.getAdapter() != playlistAdapter) {
-                recyclerView.setAdapter(playlistAdapter);
-            }
-            playlistAdapter.updatePlaylists(filteredPlaylists);
-            songsCountText.setText(filteredPlaylists.size() == 1 ? "1 playlist" : filteredPlaylists.size() + " playlists");
-            if (filteredPlaylists.isEmpty()) {
-                recyclerView.setVisibility(View.GONE);
-                emptyStateContainer.setVisibility(View.VISIBLE);
-                noMusicTextView.setText(R.string.no_playlists_found);
-            } else {
-                recyclerView.setVisibility(View.VISIBLE);
-                emptyStateContainer.setVisibility(View.GONE);
-            }
+            showPlaylistsOverview();
+            return;
+        }
+        if ((currentTab == TAB_FOLDERS || currentTab == TAB_ALBUMS || currentTab == TAB_ARTISTS) && activeGroup == null) {
+            showGroupsOverview(currentTab);
             return;
         }
 
@@ -452,7 +455,6 @@ public class MainActivity extends AppCompatActivity implements
             }
             sortSongsList(base);
         } else if (currentTab == TAB_PLAYLISTS && activePlaylist != null) {
-            // Reload latest copy of activePlaylist from prefs
             PlaylistModel fresh = findPlaylistById(activePlaylist.getId());
             if (fresh != null) {
                 activePlaylist = fresh;
@@ -466,6 +468,11 @@ public class MainActivity extends AppCompatActivity implements
                     base.add(match);
                 }
             }
+        } else if (activeGroup != null) {
+            playlistSubheader.setVisibility(View.VISIBLE);
+            activePlaylistTitle.setText(activeGroup.getTitle());
+            base.addAll(activeGroup.getSongs());
+            sortSongsList(base);
         } else if (currentTab == TAB_RECENT) {
             playlistSubheader.setVisibility(View.GONE);
             Map<String, AudioModel> byPath = buildSongMap();
@@ -503,6 +510,91 @@ public class MainActivity extends AppCompatActivity implements
             } else {
                 noMusicTextView.setText(R.string.no_songs_found);
             }
+        } else {
+            recyclerView.setVisibility(View.VISIBLE);
+            emptyStateContainer.setVisibility(View.GONE);
+        }
+    }
+
+    private void showPlaylistsOverview() {
+        playlistSubheader.setVisibility(View.GONE);
+        ArrayList<PlaylistModel> playlists = prefs.getPlaylists();
+        ArrayList<PlaylistModel> filteredPlaylists = new ArrayList<>();
+        String q = searchQuery.toLowerCase(Locale.getDefault());
+        for (PlaylistModel p : playlists) {
+            if (q.isEmpty() || p.getName().toLowerCase(Locale.getDefault()).contains(q)) {
+                filteredPlaylists.add(p);
+            }
+        }
+        if (recyclerView.getAdapter() != playlistAdapter) {
+            recyclerView.setAdapter(playlistAdapter);
+        }
+        playlistAdapter.updatePlaylists(filteredPlaylists);
+        songsCountText.setText(filteredPlaylists.size() == 1 ? "1 playlist" : filteredPlaylists.size() + " playlists");
+        if (filteredPlaylists.isEmpty()) {
+            recyclerView.setVisibility(View.GONE);
+            emptyStateContainer.setVisibility(View.VISIBLE);
+            noMusicTextView.setText(R.string.no_playlists_found);
+        } else {
+            recyclerView.setVisibility(View.VISIBLE);
+            emptyStateContainer.setVisibility(View.GONE);
+        }
+    }
+
+    private void showGroupsOverview(int tab) {
+        playlistSubheader.setVisibility(View.GONE);
+        int groupType = tab == TAB_FOLDERS
+                ? LibraryGroupModel.TYPE_FOLDER
+                : (tab == TAB_ALBUMS ? LibraryGroupModel.TYPE_ALBUM : LibraryGroupModel.TYPE_ARTIST);
+
+        Map<String, ArrayList<AudioModel>> grouped = new LinkedHashMap<>();
+        for (AudioModel s : allSongs) {
+            String key = groupType == LibraryGroupModel.TYPE_FOLDER
+                    ? s.getFolderPath()
+                    : (groupType == LibraryGroupModel.TYPE_ALBUM ? s.getAlbum() : s.getArtist());
+            ArrayList<AudioModel> bucket = grouped.get(key);
+            if (bucket == null) {
+                bucket = new ArrayList<>();
+                grouped.put(key, bucket);
+            }
+            bucket.add(s);
+        }
+
+        String q = searchQuery.toLowerCase(Locale.getDefault());
+        ArrayList<LibraryGroupModel> groupItems = new ArrayList<>();
+        for (Map.Entry<String, ArrayList<AudioModel>> entry : grouped.entrySet()) {
+            ArrayList<AudioModel> songs = entry.getValue();
+            if (songs.isEmpty()) continue;
+            AudioModel first = songs.get(0);
+            String title = groupType == LibraryGroupModel.TYPE_FOLDER
+                    ? first.getFolderName()
+                    : entry.getKey();
+            if (!q.isEmpty() && !title.toLowerCase(Locale.getDefault()).contains(q)) {
+                continue;
+            }
+            String countLabel = songs.size() == 1 ? "1 track" : songs.size() + " tracks";
+            String subtitle = groupType == LibraryGroupModel.TYPE_ALBUM
+                    ? (first.getArtist() + " • " + countLabel)
+                    : (groupType == LibraryGroupModel.TYPE_FOLDER ? (countLabel + " • " + entry.getKey()) : countLabel);
+            groupItems.add(new LibraryGroupModel(groupType, entry.getKey(), title, subtitle, first, songs));
+        }
+
+        Collections.sort(groupItems, (a, b) -> a.getTitle().compareToIgnoreCase(b.getTitle()));
+
+        if (recyclerView.getAdapter() != groupAdapter) {
+            recyclerView.setAdapter(groupAdapter);
+        }
+        groupAdapter.updateGroups(groupItems);
+
+        String unit = groupType == LibraryGroupModel.TYPE_FOLDER
+                ? "folders"
+                : (groupType == LibraryGroupModel.TYPE_ALBUM ? "albums" : "artists");
+        songsCountText.setText(groupItems.size() + " " + unit);
+
+        if (groupItems.isEmpty()) {
+            recyclerView.setVisibility(View.GONE);
+            emptyStateContainer.setVisibility(View.VISIBLE);
+            noMusicTextView.setText(R.string.no_songs_found);
         } else {
             recyclerView.setVisibility(View.VISIBLE);
             emptyStateContainer.setVisibility(View.GONE);
@@ -554,6 +646,122 @@ public class MainActivity extends AppCompatActivity implements
                 .show();
     }
 
+    private void showSettingsBottomSheet() {
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        View view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_settings, null);
+        dialog.setContentView(view);
+        EdgeToEdgeHelper.applyBottomInsets(view);
+
+        LinearLayout minDurRow = view.findViewById(R.id.setting_min_duration_row);
+        TextView minDurValue = view.findViewById(R.id.setting_min_duration_value);
+        LinearLayout hiddenFoldersRow = view.findViewById(R.id.setting_hidden_folders_row);
+        TextView hiddenFoldersValue = view.findViewById(R.id.setting_hidden_folders_value);
+        LinearLayout crossfadeRow = view.findViewById(R.id.setting_crossfade_row);
+        TextView crossfadeValue = view.findViewById(R.id.setting_crossfade_value);
+        SwitchMaterial dynamicThemeSwitch = view.findViewById(R.id.setting_dynamic_theme_switch);
+        SwitchMaterial shakeSwitch = view.findViewById(R.id.setting_shake_skip_switch);
+
+        Runnable refreshLabels = () -> {
+            int minSec = prefs.getMinDurationSeconds();
+            minDurValue.setText(minSec <= 0 ? "Show all audio files" : "Hide clips shorter than " + minSec + " seconds");
+            int hiddenCount = prefs.getHiddenFolders().size();
+            hiddenFoldersValue.setText(hiddenCount == 1 ? "1 folder hidden" : hiddenCount + " folders hidden");
+            int cf = prefs.getCrossfadeSeconds();
+            crossfadeValue.setText(cf <= 0 ? "Off" : cf + " seconds smooth fade");
+        };
+        refreshLabels.run();
+
+        dynamicThemeSwitch.setChecked(prefs.isDynamicThemeEnabled());
+        dynamicThemeSwitch.setOnCheckedChangeListener((b, checked) -> prefs.setDynamicThemeEnabled(checked));
+
+        shakeSwitch.setChecked(prefs.isShakeToSkipEnabled());
+        shakeSwitch.setOnCheckedChangeListener((b, checked) -> prefs.setShakeToSkipEnabled(checked));
+
+        minDurRow.setOnClickListener(v -> {
+            String[] labels = {"Off (Show all)", "Under 15 seconds", "Under 30 seconds (Recommended)", "Under 60 seconds"};
+            int[] values = {0, 15, 30, 60};
+            int cur = prefs.getMinDurationSeconds();
+            int checkedIdx = 2;
+            for (int i = 0; i < values.length; i++) {
+                if (values[i] == cur) {
+                    checkedIdx = i;
+                    break;
+                }
+            }
+            new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                    .setTitle("Hide Short Audio Clips")
+                    .setSingleChoiceItems(labels, checkedIdx, (d, which) -> {
+                        prefs.setMinDurationSeconds(values[which]);
+                        applyLibraryFilters();
+                        refreshDisplayedList();
+                        refreshLabels.run();
+                        d.dismiss();
+                    })
+                    .show();
+        });
+
+        hiddenFoldersRow.setOnClickListener(v -> showHiddenFoldersDialog(refreshLabels));
+
+        crossfadeRow.setOnClickListener(v -> {
+            String[] labels = {"Off", "2 seconds", "3 seconds", "5 seconds"};
+            int[] values = {0, 2, 3, 5};
+            int cur = prefs.getCrossfadeSeconds();
+            int checkedIdx = 0;
+            for (int i = 0; i < values.length; i++) {
+                if (values[i] == cur) {
+                    checkedIdx = i;
+                    break;
+                }
+            }
+            new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                    .setTitle("Track Crossfade")
+                    .setSingleChoiceItems(labels, checkedIdx, (d, which) -> {
+                        prefs.setCrossfadeSeconds(values[which]);
+                        refreshLabels.run();
+                        d.dismiss();
+                    })
+                    .show();
+        });
+
+        dialog.show();
+    }
+
+    private void showHiddenFoldersDialog(Runnable onUpdated) {
+        Map<String, String> folders = new LinkedHashMap<>();
+        for (AudioModel s : rawAllSongs) {
+            String fp = s.getFolderPath();
+            if (!fp.isEmpty() && !folders.containsKey(fp)) {
+                folders.put(fp, s.getFolderName() + " (" + fp + ")");
+            }
+        }
+        if (folders.isEmpty()) {
+            Toast.makeText(this, "No audio folders found yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] paths = folders.keySet().toArray(new String[0]);
+        final String[] labels = folders.values().toArray(new String[0]);
+        final boolean[] checked = new boolean[paths.length];
+        Set<String> hidden = prefs.getHiddenFolders();
+        for (int i = 0; i < paths.length; i++) {
+            checked[i] = hidden.contains(paths[i]);
+        }
+
+        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                .setTitle("Select Folders to Hide")
+                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Apply", (d, w) -> {
+                    for (int i = 0; i < paths.length; i++) {
+                        prefs.setFolderHidden(paths[i], checked[i]);
+                    }
+                    activeGroup = null;
+                    applyLibraryFilters();
+                    refreshDisplayedList();
+                    if (onUpdated != null) onUpdated.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void showCreatePlaylistDialog(AudioModel songToAdd) {
         EditText input = new EditText(this);
         input.setHint("Playlist name");
@@ -587,6 +795,31 @@ public class MainActivity extends AppCompatActivity implements
                 .show();
     }
 
+    private void showRenamePlaylistDialog(PlaylistModel playlist) {
+        EditText input = new EditText(this);
+        input.setText(playlist.getName());
+        input.setSelection(playlist.getName().length());
+        input.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        LinearLayout container = new LinearLayout(this);
+        container.setPadding(pad, pad / 2, pad, 0);
+        container.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                .setTitle("Rename Playlist")
+                .setView(container)
+                .setPositiveButton("Save", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (prefs.renamePlaylist(playlist.getId(), name)) {
+                        activePlaylist.setName(name);
+                        refreshDisplayedList();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void showAddToPlaylistDialog(AudioModel song) {
         ArrayList<PlaylistModel> playlists = prefs.getPlaylists();
         if (playlists.isEmpty()) {
@@ -615,10 +848,96 @@ public class MainActivity extends AppCompatActivity implements
                 .show();
     }
 
+    private void showEditTagsDialog(AudioModel song) {
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad / 2, pad, 0);
+
+        EditText titleInput = new EditText(this);
+        titleInput.setHint("Song Title");
+        titleInput.setText(song.getTitle());
+        titleInput.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        titleInput.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
+
+        EditText artistInput = new EditText(this);
+        artistInput.setHint("Artist");
+        artistInput.setText(song.getArtist());
+        artistInput.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        artistInput.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
+
+        EditText albumInput = new EditText(this);
+        albumInput.setHint("Album");
+        albumInput.setText(song.getAlbum());
+        albumInput.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        albumInput.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
+
+        container.addView(titleInput);
+        container.addView(artistInput);
+        container.addView(albumInput);
+
+        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                .setTitle("Edit Song Info")
+                .setView(container)
+                .setPositiveButton("Save", (d, w) -> {
+                    String newTitle = titleInput.getText().toString().trim();
+                    String newArtist = artistInput.getText().toString().trim();
+                    String newAlbum = albumInput.getText().toString().trim();
+                    if (newTitle.isEmpty()) newTitle = song.getTitle();
+                    if (newArtist.isEmpty()) newArtist = "Unknown Artist";
+                    if (newAlbum.isEmpty()) newAlbum = "Unknown Album";
+
+                    prefs.saveSongTagOverride(song.getPath(), newTitle, newArtist, newAlbum);
+                    song.setTitle(newTitle);
+                    song.setArtist(newArtist);
+                    song.setAlbum(newAlbum);
+
+                    AudioModel active = MyMediaPlayer.getCurrentSong();
+                    if (active != null && active.getPath().equals(song.getPath())) {
+                        active.setTitle(newTitle);
+                        active.setArtist(newArtist);
+                        active.setAlbum(newAlbum);
+                        updateMiniPlayerUI();
+                    }
+                    refreshDisplayedList();
+                    Toast.makeText(this, "Song info updated", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void setSongAsRingtone(AudioModel song) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(this)) {
+            new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                    .setTitle("Allow Modify System Settings")
+                    .setMessage("To set a song as your ringtone, please allow Modify System Settings for Music Player Pro.")
+                    .setPositiveButton("Open Settings", (d, w) -> {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(intent);
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        Uri uri = song.getContentUri();
+        if (uri == null) {
+            Toast.makeText(this, "Cannot set this track as ringtone", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            RingtoneManager.setActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE, uri);
+            Toast.makeText(this, "\"" + song.getTitle() + "\" set as ringtone", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Unable to set ringtone on this device", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showSongDetailsDialog(AudioModel song) {
         String info = "Title: " + song.getTitle()
                 + "\nArtist: " + song.getArtist()
                 + "\nAlbum: " + song.getAlbum()
+                + "\nFolder: " + song.getFolderName()
                 + "\nDuration: " + TimeUtils.formatDuration(song.getDurationMs())
                 + "\nSize: " + TimeUtils.formatFileSize(song.getSizeBytes())
                 + "\nPath: " + song.getPath();
@@ -676,6 +995,8 @@ public class MainActivity extends AppCompatActivity implements
         if (currentTab == TAB_PLAYLISTS && activePlaylist != null) {
             options.add("Remove from Playlist");
         }
+        options.add("Edit Song Info");
+        options.add("Set as Ringtone");
         options.add("Share Track");
         options.add("Track Details");
 
@@ -708,6 +1029,12 @@ public class MainActivity extends AppCompatActivity implements
                                 refreshDisplayedList();
                             }
                             break;
+                        case "Edit Song Info":
+                            showEditTagsDialog(song);
+                            break;
+                        case "Set as Ringtone":
+                            setSongAsRingtone(song);
+                            break;
                         case "Share Track":
                             shareSong(song);
                             break;
@@ -739,9 +1066,37 @@ public class MainActivity extends AppCompatActivity implements
                 .show();
     }
 
+    // GroupClickListener callback
+    @Override
+    public void onGroupClicked(LibraryGroupModel group) {
+        activeGroup = group;
+        refreshDisplayedList();
+    }
+
     private void openPlayerActivity() {
         Intent intent = new Intent(this, MusicPlayerActivity.class);
         startActivity(intent);
+    }
+
+    private void maybeRequestInAppReview() {
+        if (reviewAttemptedThisSession) return;
+        if (prefs.getPlayCount() < 5) return;
+        long thirtyDaysMs = 30L * 24 * 60 * 60 * 1000;
+        if ((System.currentTimeMillis() - prefs.getLastReviewPromptMs()) < thirtyDaysMs) return;
+
+        reviewAttemptedThisSession = true;
+        try {
+            ReviewManager manager = ReviewManagerFactory.create(this);
+            Task<ReviewInfo> request = manager.requestReviewFlow();
+            request.addOnCompleteListener(task -> {
+                if (task.isSuccessful() && !isFinishing()) {
+                    ReviewInfo reviewInfo = task.getResult();
+                    prefs.markReviewPrompted();
+                    manager.launchReviewFlow(MainActivity.this, reviewInfo);
+                }
+            });
+        } catch (Exception ignored) {
+        }
     }
 
     // Mini-player updates
@@ -838,9 +1193,7 @@ public class MainActivity extends AppCompatActivity implements
     private void showPermissionState(boolean showRationale) {
         recyclerView.setVisibility(View.GONE);
         emptyStateContainer.setVisibility(View.VISIBLE);
-        noMusicTextView.setText(showRationale
-                ? getString(R.string.permission_rationale)
-                : getString(R.string.permission_rationale));
+        noMusicTextView.setText(R.string.permission_rationale);
         grantPermissionBtn.setVisibility(View.VISIBLE);
         grantPermissionBtn.setText(
                 ActivityCompat.shouldShowRequestPermissionRationale(this, getRequiredAudioPermission())
@@ -879,6 +1232,7 @@ public class MainActivity extends AppCompatActivity implements
             } else {
                 refreshDisplayedList();
             }
+            maybeRequestInAppReview();
         } else {
             showPermissionState(false);
         }

@@ -1,12 +1,22 @@
 package com.shubham.musicplayerpro;
 
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.GestureDetector;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -31,9 +41,15 @@ import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPlayer.PlaybackListener {
+public class MusicPlayerActivity extends AppCompatActivity implements
+        MyMediaPlayer.PlaybackListener,
+        SensorEventListener {
 
+    private View playerRoot;
+    private View albumArtCard;
     private TextView titleTv;
     private TextView artistAlbumTv;
     private TextView currentTimeTv;
@@ -59,13 +75,19 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
     private LinearLayout actionEqualizer;
     private LinearLayout actionSleepTimer;
     private LinearLayout actionSpeed;
+    private LinearLayout actionLyrics;
     private LinearLayout actionAddPlaylist;
 
     private MusicPreferences prefs;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private boolean isUserSeeking = false;
     private int artSizePx;
     private QueueAdapter activeQueueAdapter;
+
+    private SensorManager sensorManager;
+    private Sensor accelerometer;
+    private long lastShakeElapsedMs = 0L;
 
     private final Runnable progressRunnable = new Runnable() {
         @Override
@@ -93,17 +115,24 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
         if (getSupportActionBar() != null) {
             getSupportActionBar().hide();
         }
-        EdgeToEdgeHelper.apply(this, findViewById(R.id.player_root));
+        playerRoot = findViewById(R.id.player_root);
+        EdgeToEdgeHelper.apply(this, playerRoot);
 
         prefs = new MusicPreferences(this);
         artSizePx = (int) (250 * getResources().getDisplayMetrics().density);
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        if (sensorManager != null) {
+            accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
 
         bindViews();
         setupListeners();
+        setupSwipeGesture();
         refreshAllUI();
     }
 
     private void bindViews() {
+        albumArtCard = findViewById(R.id.album_art_card);
         titleTv = findViewById(R.id.song_title);
         artistAlbumTv = findViewById(R.id.song_artist_album);
         currentTimeTv = findViewById(R.id.current_time);
@@ -129,6 +158,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
         actionEqualizer = findViewById(R.id.action_equalizer);
         actionSleepTimer = findViewById(R.id.action_sleep_timer);
         actionSpeed = findViewById(R.id.action_speed);
+        actionLyrics = findViewById(R.id.action_lyrics);
         actionAddPlaylist = findViewById(R.id.action_add_playlist);
 
         titleTv.setSelected(true);
@@ -200,7 +230,40 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
         actionEqualizer.setOnClickListener(v -> showEqualizerBottomSheet());
         actionSleepTimer.setOnClickListener(v -> showSleepTimerDialog());
         actionSpeed.setOnClickListener(v -> showSpeedDialog());
+        actionLyrics.setOnClickListener(v -> showLyricsBottomSheet());
         actionAddPlaylist.setOnClickListener(v -> showAddCurrentToPlaylistDialog());
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void setupSwipeGesture() {
+        GestureDetector detector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            private static final int SWIPE_THRESHOLD = 90;
+            private static final int SWIPE_VELOCITY = 100;
+
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
+                if (e1 == null || e2 == null) return false;
+                float diffX = e2.getX() - e1.getX();
+                float diffY = e2.getY() - e1.getY();
+                if (Math.abs(diffX) > Math.abs(diffY)
+                        && Math.abs(diffX) > SWIPE_THRESHOLD
+                        && Math.abs(velocityX) > SWIPE_VELOCITY) {
+                    if (diffX < 0) {
+                        MusicPlaybackService.startAction(MusicPlayerActivity.this, MusicPlaybackService.ACTION_NEXT);
+                    } else {
+                        MusicPlaybackService.startAction(MusicPlayerActivity.this, MusicPlaybackService.ACTION_PREVIOUS);
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
+        albumArtCard.setOnTouchListener((v, event) -> detector.onTouchEvent(event));
     }
 
     private void quickSeekBy(int deltaMs) {
@@ -231,11 +294,32 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
         totalTimeTv.setText(TimeUtils.formatDuration(dur));
 
         AlbumArtLoader.loadAlbumArt(this, song, musicIcon, artSizePx, R.drawable.ic_music_note);
+        applyDynamicThemeForSong(song);
         updatePlayPauseButton();
         updateFavoriteIcon(song);
         updateShuffleRepeatUI();
         updateSpeedLabel();
         updateSleepTimerUI(MyMediaPlayer.getRemainingSleepMillis(), MyMediaPlayer.isStopAfterCurrentTrack());
+    }
+
+    private void applyDynamicThemeForSong(AudioModel song) {
+        if (!prefs.isDynamicThemeEnabled() || song == null) {
+            playerRoot.setBackground(ColorPaletteUtils.createDefaultPlayerGradient());
+            return;
+        }
+        final String targetPath = song.getPath();
+        bgExecutor.execute(() -> {
+            Bitmap art = AlbumArtLoader.loadSync(getApplicationContext(), song, 128);
+            int topColor = ColorPaletteUtils.extractDarkAccentColor(art);
+            uiHandler.post(() -> {
+                AudioModel active = MyMediaPlayer.getCurrentSong();
+                if (!isFinishing() && active != null && active.getPath().equals(targetPath)) {
+                    playerRoot.setBackground(art != null
+                            ? ColorPaletteUtils.createPlayerGradient(topColor)
+                            : ColorPaletteUtils.createDefaultPlayerGradient());
+                }
+            });
+        });
     }
 
     private void updatePlayPauseButton() {
@@ -299,6 +383,70 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
             labelSleepTimer.setTextColor(normalLabel);
             DrawableCompat.setTint(iconSleepTimer.getDrawable().mutate(), normalColor);
         }
+    }
+
+    private void showLyricsBottomSheet() {
+        AudioModel song = MyMediaPlayer.getCurrentSong();
+        if (song == null) return;
+
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        View sheetView = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_lyrics, null);
+        dialog.setContentView(sheetView);
+        EdgeToEdgeHelper.applyBottomInsets(sheetView);
+
+        TextView subtitleTv = sheetView.findViewById(R.id.lyrics_song_subtitle);
+        TextView bodyTv = sheetView.findViewById(R.id.lyrics_body_text);
+        TextView editBtn = sheetView.findViewById(R.id.btn_edit_lyrics);
+
+        subtitleTv.setText(song.getTitle() + " • " + song.getArtist());
+        bodyTv.setText("Loading lyrics…");
+
+        bgExecutor.execute(() -> {
+            String lyrics = LyricsHelper.loadLyrics(getApplicationContext(), song);
+            uiHandler.post(() -> {
+                if (lyrics == null || lyrics.trim().isEmpty()) {
+                    bodyTv.setText("No lyrics found for this track.\n\nTip: Place a matching .lrc file next to your MP3, or tap EDIT above to paste & save lyrics offline.");
+                } else {
+                    bodyTv.setText(lyrics);
+                }
+            });
+        });
+
+        editBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showEditLyricsDialog(song);
+        });
+
+        dialog.show();
+    }
+
+    private void showEditLyricsDialog(AudioModel song) {
+        EditText input = new EditText(this);
+        input.setHint("Paste or type lyrics here…");
+        String existing = LyricsHelper.loadLyrics(this, song);
+        if (existing != null) {
+            input.setText(existing);
+        }
+        input.setMinLines(5);
+        input.setMaxLines(12);
+        input.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        input.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
+
+        int pad = (int) (18 * getResources().getDisplayMetrics().density);
+        LinearLayout container = new LinearLayout(this);
+        container.setPadding(pad, pad / 2, pad, 0);
+        container.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                .setTitle("Edit Lyrics")
+                .setView(container)
+                .setPositiveButton("Save", (d, w) -> {
+                    prefs.saveCustomLyrics(song.getPath(), input.getText().toString());
+                    Toast.makeText(this, "Lyrics saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void showQueueBottomSheet() {
@@ -612,6 +760,26 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
                 .show();
     }
 
+    // SensorEventListener (Shake-to-skip)
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (!prefs.isShakeToSkipEnabled()) return;
+        float x = event.values[0] / SensorManager.GRAVITY_EARTH;
+        float y = event.values[1] / SensorManager.GRAVITY_EARTH;
+        float z = event.values[2] / SensorManager.GRAVITY_EARTH;
+        double gForce = Math.sqrt(x * x + y * y + z * z);
+        if (gForce > 2.7) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastShakeElapsedMs > 1600L) {
+                lastShakeElapsedMs = now;
+                MusicPlaybackService.startAction(this, MusicPlaybackService.ACTION_NEXT);
+            }
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
     // PlaybackListener callbacks
     @Override
     public void onTrackChanged(AudioModel song, int index) {
@@ -651,6 +819,9 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
     protected void onResume() {
         super.onResume();
         MyMediaPlayer.addListener(this);
+        if (sensorManager != null && accelerometer != null && prefs.isShakeToSkipEnabled()) {
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
+        }
         refreshAllUI();
         uiHandler.removeCallbacks(progressRunnable);
         if (MyMediaPlayer.isPlaying()) {
@@ -662,6 +833,9 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
     protected void onPause() {
         super.onPause();
         MyMediaPlayer.removeListener(this);
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
+        }
         uiHandler.removeCallbacks(progressRunnable);
     }
 
@@ -669,6 +843,7 @@ public class MusicPlayerActivity extends AppCompatActivity implements MyMediaPla
     protected void onDestroy() {
         super.onDestroy();
         uiHandler.removeCallbacksAndMessages(null);
+        bgExecutor.shutdownNow();
     }
 
     public static String convertToMMSS(String duration) {

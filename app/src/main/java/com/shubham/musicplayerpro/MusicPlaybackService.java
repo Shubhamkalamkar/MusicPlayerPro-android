@@ -66,6 +66,33 @@ public class MusicPlaybackService extends Service implements
     private boolean noisyReceiverRegistered = false;
     private Bitmap currentArtBitmap;
     private String currentArtPath;
+    private long trackStartedElapsedMs = 0L;
+
+    private final Runnable crossfadeRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!MyMediaPlayer.isPlaying()) return;
+            int crossfadeSec = prefs.getCrossfadeSeconds();
+            if (crossfadeSec <= 0) {
+                setPlayerVolumeSafe(1.0f);
+                return;
+            }
+            int crossfadeMs = crossfadeSec * 1000;
+            int fadeInMs = Math.min(crossfadeMs, 1800);
+            long elapsedSinceStart = SystemClock.elapsedRealtime() - trackStartedElapsedMs;
+            int dur = MyMediaPlayer.getDurationSafe();
+            int pos = MyMediaPlayer.getCurrentPositionSafe();
+
+            float vol = 1.0f;
+            if (elapsedSinceStart < fadeInMs) {
+                vol = Math.max(0.08f, elapsedSinceStart / (float) fadeInMs);
+            } else if (dur > crossfadeMs * 2 && (dur - pos) <= crossfadeMs) {
+                vol = Math.max(0.05f, (dur - pos) / (float) crossfadeMs);
+            }
+            setPlayerVolumeSafe(vol);
+            handler.postDelayed(this, 120L);
+        }
+    };
 
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
@@ -240,15 +267,24 @@ public class MusicPlaybackService extends Service implements
                 mp.seekTo(restorePos);
             }
             MyMediaPlayer.initOrApplyAudioEffects(this);
+            trackStartedElapsedMs = SystemClock.elapsedRealtime();
+            if (prefs.getCrossfadeSeconds() > 0) {
+                setPlayerVolumeSafe(0.08f);
+            } else {
+                setPlayerVolumeSafe(1.0f);
+            }
             mp.start();
             applySpeedIfPlaying();
+            startCrossfadeMonitorIfEnabled();
 
+            prefs.incrementPlayCount();
             prefs.recordRecentlyPlayed(song.getPath());
             persistCurrentPlaybackState();
             loadArtAsyncForNotification(song);
             updateMediaSessionMetadata(song);
             updateMediaSessionState();
             updateNotification();
+            MusicWidgetProvider.updateWidgets(this, currentArtBitmap);
 
             MyMediaPlayer.notifyTrackChanged(song, index);
             MyMediaPlayer.notifyPlaybackStateChanged(true);
@@ -285,9 +321,12 @@ public class MusicPlaybackService extends Service implements
         } catch (IllegalStateException ignored) {
         }
         resumeOnFocusGain = false;
+        handler.removeCallbacks(crossfadeRunnable);
+        setPlayerVolumeSafe(1.0f);
         persistCurrentPlaybackState();
         updateMediaSessionState();
         updateNotification();
+        MusicWidgetProvider.updateWidgets(this, currentArtBitmap);
         MyMediaPlayer.notifyPlaybackStateChanged(false);
     }
 
@@ -298,10 +337,13 @@ public class MusicPlaybackService extends Service implements
         try {
             MediaPlayer mp = MyMediaPlayer.getInstance();
             if (MyMediaPlayer.isPrepared()) {
+                setPlayerVolumeSafe(1.0f);
                 mp.start();
                 applySpeedIfPlaying();
+                startCrossfadeMonitorIfEnabled();
                 updateMediaSessionState();
                 updateNotification();
+                MusicWidgetProvider.updateWidgets(this, currentArtBitmap);
                 MyMediaPlayer.notifyPlaybackStateChanged(true);
             } else if (MyMediaPlayer.getCurrentSong() != null) {
                 playTrackAtIndex(MyMediaPlayer.currentIndex);
@@ -421,6 +463,8 @@ public class MusicPlaybackService extends Service implements
 
     private void stopPlaybackAndService() {
         handler.removeCallbacks(sleepTimerRunnable);
+        handler.removeCallbacks(crossfadeRunnable);
+        setPlayerVolumeSafe(1.0f);
         persistCurrentPlaybackState();
         MyMediaPlayer.setSleepTimerEndElapsedMs(0L);
         MyMediaPlayer.setStopAfterCurrentTrack(false);
@@ -437,6 +481,7 @@ public class MusicPlaybackService extends Service implements
         } else {
             stopForeground(true);
         }
+        MusicWidgetProvider.updateWidgets(this, null);
         MyMediaPlayer.notifyPlaybackStateChanged(false);
         stopSelf();
     }
@@ -631,9 +676,27 @@ public class MusicPlaybackService extends Service implements
                     currentArtBitmap = bmp;
                     updateMediaSessionMetadata(song);
                     updateNotification();
+                    MusicWidgetProvider.updateWidgets(MusicPlaybackService.this, currentArtBitmap);
                 }
             });
         }).start();
+    }
+
+    private void startCrossfadeMonitorIfEnabled() {
+        handler.removeCallbacks(crossfadeRunnable);
+        if (prefs.getCrossfadeSeconds() > 0 && MyMediaPlayer.isPlaying()) {
+            handler.post(crossfadeRunnable);
+        }
+    }
+
+    private void setPlayerVolumeSafe(float volume) {
+        try {
+            if (MyMediaPlayer.isPrepared()) {
+                float v = Math.max(0.0f, Math.min(1.0f, volume));
+                MyMediaPlayer.getInstance().setVolume(v, v);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void updateNotification() {
@@ -748,6 +811,7 @@ public class MusicPlaybackService extends Service implements
     @Override
     public void onDestroy() {
         handler.removeCallbacks(sleepTimerRunnable);
+        handler.removeCallbacks(crossfadeRunnable);
         if (noisyReceiverRegistered) {
             try {
                 unregisterReceiver(noisyReceiver);

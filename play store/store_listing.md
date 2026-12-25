@@ -1,7 +1,7 @@
 # Google Play Store Listing — Music Player Pro
 
 ## App Details
-- **App Name (max 30 chars):** `Music Player Pro` *(16 chars)*
+- **App Name (max 30 chars):** `Music Player Pro: MP3 & EQ` *(26 chars — ASO-optimized)*
 - **Package Name:** `com.shubham.musicplayerpro`
 - **Category:** Music & Audio
 - **Content Rating:** Everyone / PEGI 3
@@ -10,49 +10,58 @@
 ---
 
 ## Short Description (max 80 chars)
-`Sleek offline MP3 player with 5-band equalizer, bass boost, playlists & sleep timer` *(80 chars)*
+`Fast offline music player with equalizer, bass boost, playlists & sleep timer` *(76 chars)*
 
 ---
 
 ## Full Description (max 4000 chars)
-**Music Player Pro** is a fast, lightweight, and modern offline audio player built for pure listening pleasure. Enjoy your local music library with a sleek dark interface, studio-grade audio controls, background playback, and zero clutter.
+**Music Player Pro** is an ultra-lightweight (~2 MB), ad-free, and modern offline MP3 & audio player designed for pure listening pleasure. Browse and play all the songs stored on your phone with a sleek dark interface, smart library organization, and studio-grade audio controls.
 
 ### Key Features
-- **Modern Dark Interface:** Clean Material Design with smooth animations, album art thumbnails, and responsive edge-to-edge layout.
-- **Background & Lock-Screen Playback:** Keep music playing with persistent notification controls, lock-screen artwork, headset button support, and automatic pause on calls or headphone disconnect.
-- **Smart Music Library:** Browse all your songs instantly with real-time search by title, artist, or album, plus flexible sorting (Title, Artist, Recently Added, Duration).
-- **Favorites, Playlists & Recent:** Heart your favorite tracks, create and rename custom playlists, and jump back into recently played songs.
-- **Persistent Mini-Player & Resume State:** Control playback from the library screen and pick up right where you left off—even after restarting the app.
-- **Built-in Equalizer & Bass Boost:** Fine-tune your sound with audio presets, custom frequency band sliders, and adjustable bass boost.
+- **Modern Dark Design & Dynamic Colors:** Clean Material UI that adapts its player gradient to your album artwork, plus smooth animations and responsive edge-to-edge layout.
+- **Home Screen Widget & Lock-Screen Controls:** Control playback directly from your home screen widget, notification bar, or lock screen with headset button support and auto-pause on calls or headphone disconnect.
+- **Organize Everything Easily:** Browse by **Songs**, **Favorites**, **Playlists**, **Folders**, **Albums**, **Artists**, and **Recently Played**.
+- **Clean Library Filters:** Automatically hide short audio clips (<15s / <30s / <60s) like WhatsApp voice notes, and hide unwanted folders anytime.
+- **Built-in Equalizer, Bass Boost & Crossfade:** Customize your sound with presets, 5-band frequency sliders, adjustable Bass Boost, and smooth track Crossfade.
 - **Pro Playback Tools:**
-  - **Shuffle & Repeat Modes** (Off, Repeat All, Repeat One)
-  - **Up Next Queue** — reorder, play next, or add songs to your queue
-  - **10s Quick Seek** — jump forward or backward 10 seconds with one tap
-  - **Sleep Timer** — set a countdown timer or stop automatically after the current track
-  - **Playback Speed Control** — adjust speed from 0.5x to 2.0x (Android 6.0+)
-- **Track Info & Easy Sharing:** View full file details (artist, album, size, path) and share tracks directly with friends.
+  - **Swipe Album Art** left/right to skip tracks, or enable **Shake to Skip**
+  - **Lyrics Viewer** with automatic `.lrc` & embedded MP3 lyrics support plus custom lyrics editing
+  - **Tag Editor & Ringtone** — edit song title/artist/album info and set any track as your ringtone
+  - **10-Second Quick Seek**, **Shuffle & Repeat**, **Up Next Queue**, **Sleep Timer**, and **Playback Speed** (0.5x–2.0x)
+- **Mini-Player & Auto-Resume:** Control playback from anywhere in the library and resume from your exact last position when reopening the app.
 
-### Why Music Player Pro?
-- 100% offline local music playback — no internet required
-- Lightweight, fast scanning via Android MediaStore
-- Privacy-friendly: your music stays on your device
-
-Download **Music Player Pro** and upgrade your everyday listening experience!
+### Why Choose Music Player Pro?
+- 100% offline local audio playback — no internet required
+- Zero ads, no sign-in required, and privacy-friendly
 
 ---
 
-## Release Notes ("What's New" — v1.6)
-- Added animated splash screen and sleek modern dark UI
-- Added background playback service with notification & lock-screen media controls
-- Added persistent mini-player & automatic resume-from-last-position
-- Added 5-band Equalizer, Bass Boost, Sleep Timer, Playback Speed & 10s Quick Seek
-- Added Search, Sort, Favorites, Custom Playlists, Recently Played & Up Next Queue
-- Improved edge-to-edge navigation bar padding for Android 15 & 16
+## Hindi Store Listing (`hi-IN` — Play Console Translations ke liye)
+- **App Name (Hindi):** `Music Player Pro: MP3 म्यूज़िक` *(30 chars)*
+- **Short Description (Hindi, 76 chars):** `इक्वलाइज़र, बास बूस्ट, प्लेलिस्ट, लिरिक्स और स्लीप टाइमर वाला ऑफ़लाइन MP3 प्लेयर`
+- **Full Description (Hindi):**
+**Music Player Pro** एक तेज़, हल्का (~2 MB) और बिना विज्ञापन वाला ऑफ़लाइन MP3 व ऑडियो प्लेयर है। अपने फ़ोन में सेव सभी गानों को डार्क थीम, स्मार्ट फ़ोल्डर/एल्बम/आर्टिस्ट व्यू और प्रो साउंड कंट्रोल्स के साथ सुनें।
+
+**मुख्य फ़ीचर्स:**
+- **डायनामिक डार्क थीम:** एल्बम आर्ट के रंगों के हिसाब से बदलने वाला स्टाइलिश प्लेयर बैकग्राउंड।
+- **होम स्क्रीन विजेट और लॉक-स्क्रीन कंट्रोल:** होम स्क्रीन, नोटिफ़िकेशन बार और लॉक स्क्रीन से सीधे प्ले/पॉज़ और गाना बदलें।
+- **फ़ोल्डर्स, एल्बम, आर्टिस्ट और प्लेलिस्ट:** अपने सभी गानों को आसानी से सर्च, सॉर्ट और कस्टम प्लेलिस्ट में सेव करें।
+- **शॉर्ट क्लिप फ़िल्टर:** WhatsApp वॉइस नोट्स और 30 सेकंड से छोटे क्लिप्स को ऑटोमैटिक छिपाएँ, और किसी भी फ़ोल्डर को हाइड करें।
+- **5-बैंड इक्वलाइज़र, बास बूस्ट और क्रॉसफ़ेड:** अपनी पसंद के अनुसार साउंड ट्यून करें।
+- **लिरिक्स, टैग एडिटर और रिंगटोन:** गानों के लिरिक्स देखें/सेव करें, नाम-आर्टिस्ट एडिट करें और किसी भी गाने को रिंगटोन सेट करें।
+- **स्वाइप टू स्किप, स्लीप टाइमर और स्पीड कंट्रोल:** 0.5x से 2.0x स्पीड, 10 सेकंड क्विक सीक और स्लीप टाइमर।
+
+100% ऑफ़लाइन और बिना किसी विज्ञापन के — अभी डाउनलोड करें!
 
 ---
 
-## Suggested Play Store Tags
-`Music Player`, `Offline Music Player`, `MP3 Player`, `Audio Player`, `Equalizer`, `Bass Boost`, `Playlist`
+## Release Notes ("What's New" — v2.1)
+- Added Folders, Albums, and Artists library tabs
+- Added Settings to hide short audio clips (<30s), hide unwanted folders, and configure Crossfade
+- Added 4x1 Home Screen Widget for instant playback control
+- Added Album-Art Swipe to Skip, Dynamic Player Colors, and Shake-to-Skip
+- Added offline Lyrics viewer (.lrc / embedded / custom), Song Info Editor, and Set as Ringtone
+- Added Google Play In-App Review support
 
 ---
 

@@ -61,8 +61,29 @@ public class AudioModel implements Serializable {
         return artist;
     }
 
+    public void setArtist(String artist) {
+        this.artist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "Unknown Artist";
+    }
+
     public String getAlbum() {
         return album;
+    }
+
+    public void setAlbum(String album) {
+        this.album = (album != null && !album.trim().isEmpty()) ? album.trim() : "Unknown Album";
+    }
+
+    public String getFolderPath() {
+        if (path == null || path.isEmpty()) return "";
+        java.io.File parent = new java.io.File(path).getParentFile();
+        return parent != null ? parent.getAbsolutePath() : "";
+    }
+
+    public String getFolderName() {
+        if (path == null || path.isEmpty()) return "Internal Storage";
+        java.io.File parent = new java.io.File(path).getParentFile();
+        if (parent == null || parent.getName().isEmpty()) return "Internal Storage";
+        return parent.getName();
     }
 
     public long getAlbumId() {

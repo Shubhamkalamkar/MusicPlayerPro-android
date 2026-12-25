@@ -29,6 +29,15 @@ public class MusicPreferences {
     private static final String KEY_LAST_SONG_PATH = "last_song_path";
     private static final String KEY_LAST_POSITION_MS = "last_position_ms";
     private static final String KEY_LAST_QUEUE_JSON = "last_queue_json";
+    private static final String KEY_MIN_DURATION_SEC = "min_duration_sec";
+    private static final String KEY_HIDDEN_FOLDERS = "hidden_folders_set";
+    private static final String KEY_CROSSFADE_SEC = "crossfade_sec";
+    private static final String KEY_DYNAMIC_THEME = "dynamic_theme_enabled";
+    private static final String KEY_SHAKE_TO_SKIP = "shake_to_skip_enabled";
+    private static final String KEY_TAG_OVERRIDES_JSON = "tag_overrides_json";
+    private static final String KEY_CUSTOM_LYRICS_JSON = "custom_lyrics_json";
+    private static final String KEY_PLAY_COUNT = "total_play_count";
+    private static final String KEY_LAST_REVIEW_MS = "last_review_prompt_ms";
 
     public static final int REPEAT_OFF = 0;
     public static final int REPEAT_ALL = 1;
@@ -318,5 +327,135 @@ public class MusicPreferences {
         } catch (JSONException ignored) {
         }
         return list;
+    }
+
+    // Library Filter & Player Settings
+    public int getMinDurationSeconds() {
+        return prefs.getInt(KEY_MIN_DURATION_SEC, 30);
+    }
+
+    public void setMinDurationSeconds(int seconds) {
+        prefs.edit().putInt(KEY_MIN_DURATION_SEC, Math.max(0, seconds)).apply();
+    }
+
+    public Set<String> getHiddenFolders() {
+        Set<String> saved = prefs.getStringSet(KEY_HIDDEN_FOLDERS, null);
+        return saved != null ? new HashSet<>(saved) : new HashSet<>();
+    }
+
+    public boolean isFolderHidden(String folderPath) {
+        return folderPath != null && getHiddenFolders().contains(folderPath);
+    }
+
+    public void setFolderHidden(String folderPath, boolean hidden) {
+        if (folderPath == null) return;
+        Set<String> set = getHiddenFolders();
+        if (hidden) {
+            set.add(folderPath);
+        } else {
+            set.remove(folderPath);
+        }
+        prefs.edit().putStringSet(KEY_HIDDEN_FOLDERS, set).apply();
+    }
+
+    public int getCrossfadeSeconds() {
+        return prefs.getInt(KEY_CROSSFADE_SEC, 0);
+    }
+
+    public void setCrossfadeSeconds(int seconds) {
+        prefs.edit().putInt(KEY_CROSSFADE_SEC, Math.max(0, Math.min(8, seconds))).apply();
+    }
+
+    public boolean isDynamicThemeEnabled() {
+        return prefs.getBoolean(KEY_DYNAMIC_THEME, true);
+    }
+
+    public void setDynamicThemeEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_THEME, enabled).apply();
+    }
+
+    public boolean isShakeToSkipEnabled() {
+        return prefs.getBoolean(KEY_SHAKE_TO_SKIP, false);
+    }
+
+    public void setShakeToSkipEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_SHAKE_TO_SKIP, enabled).apply();
+    }
+
+    // Custom Tag Overrides (Works cleanly across Android Scoped Storage)
+    public void saveSongTagOverride(String path, String title, String artist, String album) {
+        if (path == null || path.isEmpty()) return;
+        try {
+            JSONObject root = new JSONObject(prefs.getString(KEY_TAG_OVERRIDES_JSON, "{}"));
+            JSONObject entry = new JSONObject();
+            entry.put("title", title != null ? title.trim() : "");
+            entry.put("artist", artist != null ? artist.trim() : "");
+            entry.put("album", album != null ? album.trim() : "");
+            root.put(path, entry);
+            prefs.edit().putString(KEY_TAG_OVERRIDES_JSON, root.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public void applyTagOverride(AudioModel song) {
+        if (song == null || song.getPath().isEmpty()) return;
+        try {
+            JSONObject root = new JSONObject(prefs.getString(KEY_TAG_OVERRIDES_JSON, "{}"));
+            JSONObject entry = root.optJSONObject(song.getPath());
+            if (entry != null) {
+                String t = entry.optString("title", "");
+                String ar = entry.optString("artist", "");
+                String al = entry.optString("album", "");
+                if (!t.isEmpty()) song.setTitle(t);
+                if (!ar.isEmpty()) song.setArtist(ar);
+                if (!al.isEmpty()) song.setAlbum(al);
+            }
+        } catch (JSONException ignored) {
+        }
+    }
+
+    // Custom Saved Lyrics
+    public void saveCustomLyrics(String path, String lyrics) {
+        if (path == null || path.isEmpty()) return;
+        try {
+            JSONObject root = new JSONObject(prefs.getString(KEY_CUSTOM_LYRICS_JSON, "{}"));
+            if (lyrics == null || lyrics.trim().isEmpty()) {
+                root.remove(path);
+            } else {
+                root.put(path, lyrics.trim());
+            }
+            prefs.edit().putString(KEY_CUSTOM_LYRICS_JSON, root.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public String getCustomLyrics(String path) {
+        if (path == null || path.isEmpty()) return null;
+        try {
+            JSONObject root = new JSONObject(prefs.getString(KEY_CUSTOM_LYRICS_JSON, "{}"));
+            String val = root.optString(path, "");
+            return val.isEmpty() ? null : val;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    // In-App Review Tracking
+    public int incrementPlayCount() {
+        int next = prefs.getInt(KEY_PLAY_COUNT, 0) + 1;
+        prefs.edit().putInt(KEY_PLAY_COUNT, next).apply();
+        return next;
+    }
+
+    public int getPlayCount() {
+        return prefs.getInt(KEY_PLAY_COUNT, 0);
+    }
+
+    public long getLastReviewPromptMs() {
+        return prefs.getLong(KEY_LAST_REVIEW_MS, 0L);
+    }
+
+    public void markReviewPrompted() {
+        prefs.edit().putLong(KEY_LAST_REVIEW_MS, System.currentTimeMillis()).apply();
     }
 }

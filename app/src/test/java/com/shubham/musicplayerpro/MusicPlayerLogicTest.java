@@ -21,13 +21,14 @@ public class MusicPlayerLogicTest {
     }
 
     @Test
-    public void audioModel_normalizesUnknownFields() {
+    public void audioModel_normalizesUnknownFieldsAndFolder() {
         AudioModel song = new AudioModel(10L, "/storage/emulated/0/Music/test.mp3",
                 "Test Track", "<unknown>", "", 5L, 180_000L, 100L, 2048L);
 
         assertEquals("Test Track", song.getTitle());
         assertEquals("Unknown Artist", song.getArtist());
         assertEquals("Unknown Album", song.getAlbum());
+        assertEquals("Music", song.getFolderName());
         assertEquals(180_000L, song.getDurationMs());
         assertEquals("180000", song.getDuration());
     }
@@ -56,5 +57,11 @@ public class MusicPlayerLogicTest {
         assertFalse(MyMediaPlayer.removeFromQueue(1));
         assertTrue(MyMediaPlayer.removeFromQueue(0));
         assertEquals(0, MyMediaPlayer.currentIndex);
+    }
+
+    @Test
+    public void lyricsHelper_parsesLrcTimestampsCleanly() {
+        String raw = "[ti:Midnight]\n[ar:Nova]\n[00:12.34]First line\n[00:18.00][01:02.50]Chorus line\n";
+        assertEquals("First line\nChorus line", LyricsHelper.parseLrcText(raw));
     }
 }
