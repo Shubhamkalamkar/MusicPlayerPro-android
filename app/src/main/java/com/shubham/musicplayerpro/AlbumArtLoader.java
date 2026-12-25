@@ -74,11 +74,43 @@ public final class AlbumArtLoader {
     }
 
     private static String buildCacheKey(AudioModel song, int sizePx) {
+        if (song.getArtworkUrl() != null && !song.getArtworkUrl().isEmpty()) {
+            return "url_" + song.getArtworkUrl() + "_" + sizePx;
+        }
         String idPart = song.getAlbumId() > 0 ? ("album_" + song.getAlbumId()) : ("path_" + song.getPath());
         return idPart + "_" + sizePx;
     }
 
     private static Bitmap loadBitmapInternal(Context context, AudioModel song, int targetSizePx) {
+        // 0. Remote artwork URL for Radio / Podcasts
+        if (song.getArtworkUrl() != null && !song.getArtworkUrl().isEmpty()) {
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL url = new java.net.URL(song.getArtworkUrl());
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(5000);
+                conn.setInstanceFollowRedirects(true);
+                if (conn.getResponseCode() == 200) {
+                    try (InputStream is = conn.getInputStream()) {
+                        byte[] bytes = readAllBytes(is);
+                        if (bytes != null && bytes.length > 0) {
+                            Bitmap decoded = decodeSampledBitmap(bytes, targetSizePx, targetSizePx);
+                            if (decoded != null) return decoded;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            return null;
+        }
+
+        if (song.isRemoteUrl()) {
+            return null;
+        }
+
         // 1. Try MediaStore album art URI first (fast)
         if (song.getAlbumId() > 0) {
             try {

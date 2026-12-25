@@ -21,6 +21,7 @@ import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -65,6 +66,7 @@ public class MainActivity extends AppCompatActivity implements
         MusicListAdapter.SongActionListener,
         PlaylistAdapter.PlaylistListener,
         LibraryGroupAdapter.GroupClickListener,
+        PodcastShowAdapter.PodcastListener,
         MyMediaPlayer.PlaybackListener {
 
     private static final int REQ_AUDIO_PERMISSION = 123;
@@ -73,11 +75,13 @@ public class MainActivity extends AppCompatActivity implements
     private static final int TAB_SONGS = 0;
     private static final int TAB_FAVORITES = 1;
     private static final int TAB_PLAYLISTS = 2;
-    private static final int TAB_FOLDERS = 3;
-    private static final int TAB_ALBUMS = 4;
-    private static final int TAB_ARTISTS = 5;
-    private static final int TAB_RECENT = 6;
-    private static final int TAB_STATS = 7;
+    private static final int TAB_RADIO = 3;
+    private static final int TAB_PODCASTS = 4;
+    private static final int TAB_FOLDERS = 5;
+    private static final int TAB_ALBUMS = 6;
+    private static final int TAB_ARTISTS = 7;
+    private static final int TAB_RECENT = 8;
+    private static final int TAB_STATS = 9;
 
     private RecyclerView recyclerView;
     private LinearLayout emptyStateContainer;
@@ -103,6 +107,10 @@ public class MainActivity extends AppCompatActivity implements
     private TextView statsListeningTime;
     private TextView statsTotalPlays;
     private TextView statsTopArtist;
+    private HorizontalScrollView streamChipsScroll;
+    private LinearLayout streamChipsRow;
+    private View cardHighlightRadio;
+    private View cardHighlightPodcasts;
 
     // Mini-player views
     private LinearLayout miniPlayerContainer;
@@ -118,10 +126,14 @@ public class MainActivity extends AppCompatActivity implements
     private MusicListAdapter songAdapter;
     private PlaylistAdapter playlistAdapter;
     private LibraryGroupAdapter groupAdapter;
+    private PodcastShowAdapter podcastShowAdapter;
 
     private final ArrayList<AudioModel> rawAllSongs = new ArrayList<>();
     private final ArrayList<AudioModel> allSongs = new ArrayList<>();
     private final ArrayList<AudioModel> displayedSongs = new ArrayList<>();
+    private final ArrayList<AudioModel> radioStations = new ArrayList<>();
+    private final ArrayList<PodcastShowModel> podcastShows = new ArrayList<>();
+    private final ArrayList<AudioModel> podcastEpisodes = new ArrayList<>();
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -129,6 +141,11 @@ public class MainActivity extends AppCompatActivity implements
     private String searchQuery = "";
     private PlaylistModel activePlaylist = null;
     private LibraryGroupModel activeGroup = null;
+    private PodcastShowModel activePodcast = null;
+    private String activeRadioCategory = "India";
+    private String activePodcastCategory = "Hindi";
+    private boolean isLoadingStreams = false;
+    private final Runnable streamSearchDebounce = this::triggerStreamLoadForCurrentTab;
     private boolean hasLoadedOnce = false;
     private int miniArtSizePx;
     private boolean reviewAttemptedThisSession = false;
@@ -201,6 +218,7 @@ public class MainActivity extends AppCompatActivity implements
         songAdapter = new MusicListAdapter(new ArrayList<>(), this, this);
         playlistAdapter = new PlaylistAdapter(new ArrayList<>(), this);
         groupAdapter = new LibraryGroupAdapter(this, new ArrayList<>(), this);
+        podcastShowAdapter = new PodcastShowAdapter(this, new ArrayList<>(), this);
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
         recyclerView.setAdapter(songAdapter);
 
@@ -238,6 +256,10 @@ public class MainActivity extends AppCompatActivity implements
         statsListeningTime = findViewById(R.id.stats_listening_time);
         statsTotalPlays = findViewById(R.id.stats_total_plays);
         statsTopArtist = findViewById(R.id.stats_top_artist);
+        streamChipsScroll = findViewById(R.id.stream_chips_scroll);
+        streamChipsRow = findViewById(R.id.stream_chips_row);
+        cardHighlightRadio = findViewById(R.id.card_highlight_radio);
+        cardHighlightPodcasts = findViewById(R.id.card_highlight_podcasts);
 
         miniPlayerContainer = findViewById(R.id.mini_player_container);
         miniProgressBar = findViewById(R.id.mini_progress_bar);
@@ -254,6 +276,8 @@ public class MainActivity extends AppCompatActivity implements
         tabLayout.addTab(tabLayout.newTab().setText("Songs"));
         tabLayout.addTab(tabLayout.newTab().setText("Favorites"));
         tabLayout.addTab(tabLayout.newTab().setText("Playlists"));
+        tabLayout.addTab(tabLayout.newTab().setText("Radio"));
+        tabLayout.addTab(tabLayout.newTab().setText("Podcasts"));
         tabLayout.addTab(tabLayout.newTab().setText("Folders"));
         tabLayout.addTab(tabLayout.newTab().setText("Albums"));
         tabLayout.addTab(tabLayout.newTab().setText("Artists"));
@@ -266,7 +290,15 @@ public class MainActivity extends AppCompatActivity implements
                 currentTab = tab.getPosition();
                 activePlaylist = null;
                 activeGroup = null;
-                refreshDisplayedList();
+                activePodcast = null;
+                updateStreamChipsVisibility();
+                if (currentTab == TAB_RADIO && radioStations.isEmpty() && !"Saved".equals(activeRadioCategory)) {
+                    loadRadioStationsAsync();
+                } else if (currentTab == TAB_PODCASTS && podcastShows.isEmpty() && !"Subscribed".equals(activePodcastCategory)) {
+                    loadPodcastsAsync();
+                } else {
+                    refreshDisplayedList();
+                }
             }
 
             @Override
@@ -274,9 +306,10 @@ public class MainActivity extends AppCompatActivity implements
 
             @Override
             public void onTabReselected(TabLayout.Tab tab) {
-                if (activePlaylist != null || activeGroup != null) {
+                if (activePlaylist != null || activeGroup != null || activePodcast != null) {
                     activePlaylist = null;
                     activeGroup = null;
+                    activePodcast = null;
                     refreshDisplayedList();
                 }
             }
@@ -292,7 +325,12 @@ public class MainActivity extends AppCompatActivity implements
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 searchQuery = s != null ? s.toString().trim() : "";
                 clearSearchBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
-                refreshDisplayedList();
+                if (currentTab == TAB_RADIO || (currentTab == TAB_PODCASTS && activePodcast == null)) {
+                    uiHandler.removeCallbacks(streamSearchDebounce);
+                    uiHandler.postDelayed(streamSearchDebounce, 450L);
+                } else {
+                    refreshDisplayedList();
+                }
             }
 
             @Override
@@ -300,9 +338,25 @@ public class MainActivity extends AppCompatActivity implements
         });
 
         clearSearchBtn.setOnClickListener(v -> searchInput.setText(""));
+        cardHighlightRadio.setOnClickListener(v -> {
+            TabLayout.Tab t = tabLayout.getTabAt(TAB_RADIO);
+            if (t != null) t.select();
+        });
+        cardHighlightPodcasts.setOnClickListener(v -> {
+            TabLayout.Tab t = tabLayout.getTabAt(TAB_PODCASTS);
+            if (t != null) t.select();
+        });
         shuffleAllBtn.setOnClickListener(v -> shuffleAndPlayAll());
         refreshBtn.setOnClickListener(v -> {
-            if (checkAudioPermission()) {
+            if (currentTab == TAB_RADIO) {
+                loadRadioStationsAsync();
+            } else if (currentTab == TAB_PODCASTS) {
+                if (activePodcast != null) {
+                    loadPodcastEpisodesAsync(activePodcast);
+                } else {
+                    loadPodcastsAsync();
+                }
+            } else if (checkAudioPermission()) {
                 loadMusicAsync(true);
             } else {
                 requestAudioPermission();
@@ -321,6 +375,7 @@ public class MainActivity extends AppCompatActivity implements
         backPlaylistsBtn.setOnClickListener(v -> {
             activePlaylist = null;
             activeGroup = null;
+            activePodcast = null;
             refreshDisplayedList();
         });
 
@@ -358,9 +413,10 @@ public class MainActivity extends AppCompatActivity implements
                     searchInput.setText("");
                     return;
                 }
-                if (activePlaylist != null || activeGroup != null) {
+                if (activePlaylist != null || activeGroup != null || activePodcast != null) {
                     activePlaylist = null;
                     activeGroup = null;
+                    activePodcast = null;
                     refreshDisplayedList();
                     return;
                 }
@@ -478,6 +534,17 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     private void refreshDisplayedList() {
+        updateStreamChipsVisibility();
+
+        if (currentTab == TAB_RADIO) {
+            showRadioTab();
+            return;
+        }
+        if (currentTab == TAB_PODCASTS) {
+            showPodcastsTab();
+            return;
+        }
+
         if (!checkAudioPermission()) {
             showPermissionState(false);
             return;
@@ -1027,6 +1094,14 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     private void shareSong(AudioModel song) {
+        if (song.isRemoteUrl()) {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_SUBJECT, song.getTitle());
+            share.putExtra(Intent.EXTRA_TEXT, song.getTitle() + " (" + song.getArtist() + ")\n" + song.getPath());
+            startActivity(Intent.createChooser(share, "Share " + song.getTitle()));
+            return;
+        }
         Uri uri = song.getContentUri();
         if (uri == null) {
             Toast.makeText(this, "Cannot share this track", Toast.LENGTH_SHORT).show();
@@ -1054,7 +1129,18 @@ public class MainActivity extends AppCompatActivity implements
 
     @Override
     public void onFavoriteToggled(AudioModel song, int position) {
-        boolean isFav = prefs.toggleFavorite(song.getPath());
+        boolean isFav;
+        if (song.isLiveStream()) {
+            isFav = prefs.toggleSavedRadio(song);
+            Toast.makeText(this, isFav ? "Station saved" : "Station removed", Toast.LENGTH_SHORT).show();
+            if ("Saved".equals(activeRadioCategory)) {
+                refreshDisplayedList();
+            } else {
+                songAdapter.notifyItemChanged(position);
+            }
+            return;
+        }
+        isFav = prefs.toggleFavorite(song.getPath());
         Toast.makeText(this, isFav ? "Added to Favorites" : "Removed from Favorites", Toast.LENGTH_SHORT).show();
         if (currentTab == TAB_FAVORITES) {
             refreshDisplayedList();
@@ -1068,15 +1154,19 @@ public class MainActivity extends AppCompatActivity implements
         ArrayList<String> options = new ArrayList<>();
         options.add("Play Next");
         options.add("Add to Queue");
-        options.add("Add to Playlist");
-        if (currentTab == TAB_PLAYLISTS && activePlaylist != null) {
-            options.add("Remove from Playlist");
+        if (!song.isRemoteUrl()) {
+            options.add("Add to Playlist");
+            if (currentTab == TAB_PLAYLISTS && activePlaylist != null) {
+                options.add("Remove from Playlist");
+            }
+            options.add("Edit Song Info");
+            options.add("Set as Ringtone");
         }
-        options.add("Edit Song Info");
-        options.add("Set as Ringtone");
         options.add("Share Track");
         options.add("Track Details");
-        options.add("Delete from Device");
+        if (!song.isRemoteUrl()) {
+            options.add("Delete from Device");
+        }
 
         String[] items = options.toArray(new String[0]);
         new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
@@ -1340,6 +1430,370 @@ public class MainActivity extends AppCompatActivity implements
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
+    // Radio & Podcasts Streaming UI
+    private void updateStreamChipsVisibility() {
+        cardHighlightRadio.setAlpha(currentTab == TAB_RADIO ? 1.0f : 0.85f);
+        cardHighlightPodcasts.setAlpha(currentTab == TAB_PODCASTS ? 1.0f : 0.85f);
+        if (currentTab != TAB_RADIO && (currentTab != TAB_PODCASTS || activePodcast != null)) {
+            streamChipsScroll.setVisibility(View.GONE);
+            return;
+        }
+        streamChipsScroll.setVisibility(View.VISIBLE);
+        streamChipsRow.removeAllViews();
+
+        String[] labels = currentTab == TAB_RADIO
+                ? new String[]{"India", "Hindi", "Bollywood", "Lo-Fi", "Punjabi", "News", "Saved", "+ URL"}
+                : new String[]{"Hindi", "Technology", "Stories", "Business", "Comedy", "Science", "Subscribed"};
+        String selected = currentTab == TAB_RADIO ? activeRadioCategory : activePodcastCategory;
+
+        float density = getResources().getDisplayMetrics().density;
+        int padH = (int) (14 * density);
+        int padV = (int) (6 * density);
+        int marginEnd = (int) (8 * density);
+
+        for (String label : labels) {
+            TextView pill = new TextView(this);
+            pill.setText(label);
+            pill.setTextSize(12f);
+            boolean isSelected = label.equals(selected);
+            pill.setTextColor(ContextCompat.getColor(this,
+                    isSelected ? R.color.white : R.color.text_secondary));
+            pill.setBackgroundResource(isSelected ? R.drawable.bg_play_circle : R.drawable.bg_album_art);
+            if (isSelected) {
+                android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+                gd.setColor(ContextCompat.getColor(this, R.color.accent_primary));
+                gd.setCornerRadius(16 * density);
+                pill.setBackground(gd);
+            } else {
+                android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+                gd.setColor(ContextCompat.getColor(this, R.color.bg_surface_elevated));
+                gd.setCornerRadius(16 * density);
+                pill.setBackground(gd);
+            }
+            pill.setPadding(padH, padV, padH, padV);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMarginEnd(marginEnd);
+            pill.setLayoutParams(lp);
+
+            pill.setOnClickListener(v -> {
+                if (currentTab == TAB_RADIO) {
+                    if ("+ URL".equals(label)) {
+                        showAddCustomRadioDialog();
+                        return;
+                    }
+                    activeRadioCategory = label;
+                    updateStreamChipsVisibility();
+                    if ("Saved".equals(label)) {
+                        refreshDisplayedList();
+                    } else {
+                        loadRadioStationsAsync();
+                    }
+                } else {
+                    activePodcastCategory = label;
+                    activePodcast = null;
+                    updateStreamChipsVisibility();
+                    if ("Subscribed".equals(label)) {
+                        refreshDisplayedList();
+                    } else {
+                        loadPodcastsAsync();
+                    }
+                }
+            });
+            streamChipsRow.addView(pill);
+        }
+    }
+
+    private void triggerStreamLoadForCurrentTab() {
+        if (currentTab == TAB_RADIO) {
+            if ("Saved".equals(activeRadioCategory)) {
+                refreshDisplayedList();
+            } else {
+                loadRadioStationsAsync();
+            }
+        } else if (currentTab == TAB_PODCASTS && activePodcast == null) {
+            if ("Subscribed".equals(activePodcastCategory)) {
+                refreshDisplayedList();
+            } else {
+                loadPodcastsAsync();
+            }
+        }
+    }
+
+    private void loadRadioStationsAsync() {
+        isLoadingStreams = true;
+        loadingSpinner.setVisibility(View.VISIBLE);
+        emptyStateContainer.setVisibility(View.GONE);
+        final String query = searchQuery;
+        final String category = activeRadioCategory;
+
+        ioExecutor.execute(() -> {
+            ArrayList<AudioModel> fetched = null;
+            String error = null;
+            try {
+                fetched = RadioRepository.fetchStations(query, category);
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            final ArrayList<AudioModel> finalList = fetched;
+            final String finalError = error;
+            uiHandler.post(() -> {
+                isLoadingStreams = false;
+                loadingSpinner.setVisibility(View.GONE);
+                if (finalList != null) {
+                    radioStations.clear();
+                    radioStations.addAll(finalList);
+                } else if (currentTab == TAB_RADIO) {
+                    Toast.makeText(MainActivity.this,
+                            "Unable to load radio (" + (finalError != null ? finalError : "Check internet") + ")",
+                            Toast.LENGTH_SHORT).show();
+                }
+                if (currentTab == TAB_RADIO) {
+                    refreshDisplayedList();
+                }
+            });
+        });
+    }
+
+    private void showRadioTab() {
+        statsSummaryCard.setVisibility(View.GONE);
+        playlistSubheader.setVisibility(View.GONE);
+        grantPermissionBtn.setVisibility(View.GONE);
+        if (recyclerView.getAdapter() != songAdapter) {
+            recyclerView.setAdapter(songAdapter);
+        }
+
+        displayedSongs.clear();
+        if ("Saved".equals(activeRadioCategory)) {
+            String q = searchQuery.toLowerCase(Locale.getDefault());
+            for (AudioModel s : prefs.getSavedRadioStations()) {
+                if (q.isEmpty() || s.getTitle().toLowerCase(Locale.getDefault()).contains(q)) {
+                    displayedSongs.add(s);
+                }
+            }
+        } else {
+            displayedSongs.addAll(radioStations);
+        }
+
+        songAdapter.updateSongs(displayedSongs);
+        songsCountText.setText(displayedSongs.size() + " radio stations");
+
+        if (isLoadingStreams) {
+            recyclerView.setVisibility(View.GONE);
+            emptyStateContainer.setVisibility(View.GONE);
+        } else if (displayedSongs.isEmpty()) {
+            recyclerView.setVisibility(View.GONE);
+            emptyStateContainer.setVisibility(View.VISIBLE);
+            noMusicTextView.setText("Saved".equals(activeRadioCategory)
+                    ? "No saved radio stations yet. Tap heart on any station!"
+                    : "No stations loaded. Check internet or tap Refresh.");
+        } else {
+            recyclerView.setVisibility(View.VISIBLE);
+            emptyStateContainer.setVisibility(View.GONE);
+        }
+    }
+
+    private void showAddCustomRadioDialog() {
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad / 2, pad, 0);
+
+        EditText nameInput = new EditText(this);
+        nameInput.setHint("Station Name (e.g. My Lo-Fi Radio)");
+        nameInput.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        nameInput.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
+
+        EditText urlInput = new EditText(this);
+        urlInput.setHint("Stream URL (https://...)");
+        urlInput.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        urlInput.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
+
+        container.addView(nameInput);
+        container.addView(urlInput);
+
+        new MaterialAlertDialogBuilder(this, R.style.DarkDialogTheme)
+                .setTitle("Add Custom Radio URL")
+                .setView(container)
+                .setPositiveButton("Save & Play", (d, w) -> {
+                    String name = nameInput.getText().toString().trim();
+                    String url = urlInput.getText().toString().trim();
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                        Toast.makeText(this, "Enter a valid http/https stream URL", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (name.isEmpty()) name = "Custom Radio";
+                    AudioModel station = AudioModel.createStream(
+                            url, name, "Custom Stream", "Live Radio", "", 0L, true);
+                    if (!prefs.isRadioSaved(url)) {
+                        prefs.toggleSavedRadio(station);
+                    }
+                    activeRadioCategory = "Saved";
+                    refreshDisplayedList();
+                    ArrayList<AudioModel> q = new ArrayList<>();
+                    q.add(station);
+                    MyMediaPlayer.setQueue(q, 0);
+                    MusicPlaybackService.playIndex(this, 0);
+                    openPlayerActivity();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void loadPodcastsAsync() {
+        isLoadingStreams = true;
+        loadingSpinner.setVisibility(View.VISIBLE);
+        emptyStateContainer.setVisibility(View.GONE);
+        final String query = searchQuery.isEmpty() ? activePodcastCategory : searchQuery;
+
+        ioExecutor.execute(() -> {
+            ArrayList<PodcastShowModel> fetched = null;
+            String error = null;
+            try {
+                fetched = PodcastRepository.searchPodcasts(query);
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            final ArrayList<PodcastShowModel> finalList = fetched;
+            final String finalError = error;
+            uiHandler.post(() -> {
+                isLoadingStreams = false;
+                loadingSpinner.setVisibility(View.GONE);
+                if (finalList != null) {
+                    podcastShows.clear();
+                    podcastShows.addAll(finalList);
+                } else if (currentTab == TAB_PODCASTS) {
+                    Toast.makeText(MainActivity.this,
+                            "Unable to load podcasts (" + (finalError != null ? finalError : "Check internet") + ")",
+                            Toast.LENGTH_SHORT).show();
+                }
+                if (currentTab == TAB_PODCASTS) {
+                    refreshDisplayedList();
+                }
+            });
+        });
+    }
+
+    private void loadPodcastEpisodesAsync(PodcastShowModel show) {
+        isLoadingStreams = true;
+        loadingSpinner.setVisibility(View.VISIBLE);
+        emptyStateContainer.setVisibility(View.GONE);
+        podcastEpisodes.clear();
+
+        ioExecutor.execute(() -> {
+            ArrayList<AudioModel> fetched = null;
+            String error = null;
+            try {
+                fetched = PodcastRepository.fetchEpisodes(show);
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            final ArrayList<AudioModel> finalList = fetched;
+            final String finalError = error;
+            uiHandler.post(() -> {
+                isLoadingStreams = false;
+                loadingSpinner.setVisibility(View.GONE);
+                if (finalList != null) {
+                    podcastEpisodes.addAll(finalList);
+                } else if (currentTab == TAB_PODCASTS) {
+                    Toast.makeText(MainActivity.this,
+                            "Failed to load episodes (" + (finalError != null ? finalError : "Check internet") + ")",
+                            Toast.LENGTH_SHORT).show();
+                }
+                if (currentTab == TAB_PODCASTS) {
+                    refreshDisplayedList();
+                }
+            });
+        });
+    }
+
+    private void showPodcastsTab() {
+        statsSummaryCard.setVisibility(View.GONE);
+        grantPermissionBtn.setVisibility(View.GONE);
+
+        if (activePodcast != null) {
+            playlistSubheader.setVisibility(View.VISIBLE);
+            activePlaylistTitle.setText(activePodcast.getTitle());
+            if (recyclerView.getAdapter() != songAdapter) {
+                recyclerView.setAdapter(songAdapter);
+            }
+            displayedSongs.clear();
+            String q = searchQuery.toLowerCase(Locale.getDefault());
+            for (AudioModel ep : podcastEpisodes) {
+                if (q.isEmpty() || ep.getTitle().toLowerCase(Locale.getDefault()).contains(q)) {
+                    displayedSongs.add(ep);
+                }
+            }
+            songAdapter.updateSongs(displayedSongs);
+            songsCountText.setText(displayedSongs.size() + " episodes");
+
+            if (isLoadingStreams) {
+                recyclerView.setVisibility(View.GONE);
+                emptyStateContainer.setVisibility(View.GONE);
+            } else if (displayedSongs.isEmpty()) {
+                recyclerView.setVisibility(View.GONE);
+                emptyStateContainer.setVisibility(View.VISIBLE);
+                noMusicTextView.setText("No episodes found in this podcast feed.");
+            } else {
+                recyclerView.setVisibility(View.VISIBLE);
+                emptyStateContainer.setVisibility(View.GONE);
+            }
+            return;
+        }
+
+        playlistSubheader.setVisibility(View.GONE);
+        if (recyclerView.getAdapter() != podcastShowAdapter) {
+            recyclerView.setAdapter(podcastShowAdapter);
+        }
+
+        ArrayList<PodcastShowModel> showsToShow = new ArrayList<>();
+        if ("Subscribed".equals(activePodcastCategory)) {
+            String q = searchQuery.toLowerCase(Locale.getDefault());
+            for (PodcastShowModel p : prefs.getSubscribedPodcasts()) {
+                if (q.isEmpty() || p.getTitle().toLowerCase(Locale.getDefault()).contains(q)) {
+                    showsToShow.add(p);
+                }
+            }
+        } else {
+            showsToShow.addAll(podcastShows);
+        }
+
+        podcastShowAdapter.updateShows(showsToShow);
+        songsCountText.setText(showsToShow.size() + " podcasts");
+
+        if (isLoadingStreams) {
+            recyclerView.setVisibility(View.GONE);
+            emptyStateContainer.setVisibility(View.GONE);
+        } else if (showsToShow.isEmpty()) {
+            recyclerView.setVisibility(View.GONE);
+            emptyStateContainer.setVisibility(View.VISIBLE);
+            noMusicTextView.setText("Subscribed".equals(activePodcastCategory)
+                    ? "No subscribed podcasts yet. Tap heart on any show!"
+                    : "No podcasts loaded. Check internet or search another topic.");
+        } else {
+            recyclerView.setVisibility(View.VISIBLE);
+            emptyStateContainer.setVisibility(View.GONE);
+        }
+    }
+
+    @Override
+    public void onPodcastClicked(PodcastShowModel show) {
+        activePodcast = show;
+        updateStreamChipsVisibility();
+        loadPodcastEpisodesAsync(show);
+    }
+
+    @Override
+    public void onPodcastSubscribeToggled(PodcastShowModel show, int position) {
+        boolean sub = prefs.togglePodcastSubscription(show);
+        Toast.makeText(this, sub ? "Subscribed to " + show.getTitle() : "Unsubscribed", Toast.LENGTH_SHORT).show();
+        if ("Subscribed".equals(activePodcastCategory)) {
+            refreshDisplayedList();
+        } else {
+            podcastShowAdapter.notifyItemChanged(position);
+        }
+    }
+
     // Permissions
     private String getRequiredAudioPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1418,6 +1872,8 @@ public class MainActivity extends AppCompatActivity implements
                 refreshDisplayedList();
             }
             maybeRequestInAppReview();
+        } else if (currentTab == TAB_RADIO || currentTab == TAB_PODCASTS) {
+            refreshDisplayedList();
         } else {
             showPermissionState(false);
         }

@@ -4,6 +4,7 @@ import android.content.ContentUris;
 import android.net.Uri;
 import android.provider.MediaStore;
 
+import java.io.File;
 import java.io.Serializable;
 import java.util.Objects;
 
@@ -17,6 +18,8 @@ public class AudioModel implements Serializable {
     private long durationMs;
     private long dateAdded;
     private long sizeBytes;
+    private String artworkUrl;
+    private boolean liveStream;
 
     public AudioModel(String path, String title, String duration) {
         this(0L, path, title, "Unknown Artist", "Unknown Album", 0L, TimeUtils.parseDurationSafe(duration), 0L, 0L);
@@ -24,6 +27,12 @@ public class AudioModel implements Serializable {
 
     public AudioModel(long id, String path, String title, String artist, String album,
                       long albumId, long durationMs, long dateAdded, long sizeBytes) {
+        this(id, path, title, artist, album, albumId, durationMs, dateAdded, sizeBytes, "", false);
+    }
+
+    public AudioModel(long id, String path, String title, String artist, String album,
+                      long albumId, long durationMs, long dateAdded, long sizeBytes,
+                      String artworkUrl, boolean liveStream) {
         this.id = id;
         this.path = path != null ? path : "";
         this.title = (title != null && !title.trim().isEmpty()) ? title.trim() : "Unknown Track";
@@ -35,6 +44,15 @@ public class AudioModel implements Serializable {
         this.durationMs = Math.max(0L, durationMs);
         this.dateAdded = dateAdded;
         this.sizeBytes = sizeBytes;
+        this.artworkUrl = artworkUrl != null ? artworkUrl.trim() : "";
+        this.liveStream = liveStream;
+    }
+
+    public static AudioModel createStream(String streamUrl, String title, String subtitle,
+                                          String albumOrCategory, String artworkUrl,
+                                          long durationMs, boolean isLive) {
+        return new AudioModel(0L, streamUrl, title, subtitle, albumOrCategory,
+                0L, durationMs, 0L, 0L, artworkUrl, isLive);
     }
 
     public long getId() {
@@ -73,19 +91,6 @@ public class AudioModel implements Serializable {
         this.album = (album != null && !album.trim().isEmpty()) ? album.trim() : "Unknown Album";
     }
 
-    public String getFolderPath() {
-        if (path == null || path.isEmpty()) return "";
-        java.io.File parent = new java.io.File(path).getParentFile();
-        return parent != null ? parent.getAbsolutePath() : "";
-    }
-
-    public String getFolderName() {
-        if (path == null || path.isEmpty()) return "Internal Storage";
-        java.io.File parent = new java.io.File(path).getParentFile();
-        if (parent == null || parent.getName().isEmpty()) return "Internal Storage";
-        return parent.getName();
-    }
-
     public long getAlbumId() {
         return albumId;
     }
@@ -108,6 +113,32 @@ public class AudioModel implements Serializable {
 
     public long getSizeBytes() {
         return sizeBytes;
+    }
+
+    public String getArtworkUrl() {
+        return artworkUrl;
+    }
+
+    public boolean isLiveStream() {
+        return liveStream;
+    }
+
+    public boolean isRemoteUrl() {
+        return path != null && (path.startsWith("http://") || path.startsWith("https://"));
+    }
+
+    public String getFolderPath() {
+        if (isRemoteUrl() || path == null || path.isEmpty()) return "";
+        File parent = new File(path).getParentFile();
+        return parent != null ? parent.getAbsolutePath() : "";
+    }
+
+    public String getFolderName() {
+        if (isRemoteUrl()) return "Online Stream";
+        if (path == null || path.isEmpty()) return "Internal Storage";
+        File parent = new File(path).getParentFile();
+        if (parent == null || parent.getName().isEmpty()) return "Internal Storage";
+        return parent.getName();
     }
 
     public Uri getContentUri() {

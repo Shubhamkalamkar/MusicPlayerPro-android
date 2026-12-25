@@ -35,6 +35,8 @@ import java.util.Random;
 
 public class MusicPlaybackService extends Service implements
         MediaPlayer.OnCompletionListener,
+        MediaPlayer.OnPreparedListener,
+        MediaPlayer.OnInfoListener,
         MediaPlayer.OnErrorListener,
         AudioManager.OnAudioFocusChangeListener {
 
@@ -69,6 +71,7 @@ public class MusicPlaybackService extends Service implements
     private String currentArtPath;
     private long trackStartedElapsedMs = 0L;
     private long listeningSegmentStartMs = 0L;
+    private AudioModel preparingSong = null;
 
     private final Runnable abLoopRunnable = new Runnable() {
         @Override
@@ -276,48 +279,106 @@ public class MusicPlaybackService extends Service implements
 
         MediaPlayer mp = MyMediaPlayer.getInstance();
         MyMediaPlayer.setPrepared(false);
+        MyMediaPlayer.setBuffering(false);
+        preparingSong = song;
         try {
             mp.reset();
             mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build());
+            } else {
+                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            }
             mp.setOnCompletionListener(this);
+            mp.setOnPreparedListener(this);
+            mp.setOnInfoListener(this);
             mp.setOnErrorListener(this);
             mp.setDataSource(song.getPath());
-            mp.prepare();
-            MyMediaPlayer.setPrepared(true);
+
+            if (song.isRemoteUrl()) {
+                MyMediaPlayer.setBuffering(true);
+                loadArtAsyncForNotification(song);
+                updateMediaSessionMetadata(song);
+                updateNotification();
+                MyMediaPlayer.notifyTrackChanged(song, index);
+                MyMediaPlayer.notifyPlaybackStateChanged(false);
+                mp.prepareAsync();
+            } else {
+                mp.prepare();
+                onPrepared(mp);
+            }
+        } catch (Exception e) {
+            MyMediaPlayer.setPrepared(false);
+            MyMediaPlayer.setBuffering(false);
+            preparingSong = null;
+            MyMediaPlayer.notifyPlaybackError("Cannot play: " + song.getTitle());
+            MyMediaPlayer.notifyPlaybackStateChanged(false);
+        }
+    }
+
+    @Override
+    public void onPrepared(MediaPlayer mp) {
+        AudioModel song = MyMediaPlayer.getCurrentSong();
+        if (song == null || preparingSong == null || !song.getPath().equals(preparingSong.getPath())) {
+            return;
+        }
+        preparingSong = null;
+        MyMediaPlayer.setBuffering(false);
+        MyMediaPlayer.setPrepared(true);
+
+        if (!song.isRemoteUrl()) {
             int restorePos = MyMediaPlayer.consumePendingRestorePosition(song.getPath());
             if (restorePos > 0 && restorePos < mp.getDuration()) {
                 mp.seekTo(restorePos);
             }
-            MyMediaPlayer.initOrApplyAudioEffects(this);
-            trackStartedElapsedMs = SystemClock.elapsedRealtime();
-            if (prefs.getCrossfadeSeconds() > 0) {
-                setPlayerVolumeSafe(0.08f);
-            } else {
-                setPlayerVolumeSafe(1.0f);
-            }
-            mp.start();
-            listeningSegmentStartMs = SystemClock.elapsedRealtime();
-            applySpeedIfPlaying();
+        } else {
+            MyMediaPlayer.clearPendingRestorePosition();
+        }
+
+        MyMediaPlayer.initOrApplyAudioEffects(this);
+        trackStartedElapsedMs = SystemClock.elapsedRealtime();
+        if (!song.isLiveStream() && prefs.getCrossfadeSeconds() > 0) {
+            setPlayerVolumeSafe(0.08f);
+        } else {
+            setPlayerVolumeSafe(1.0f);
+        }
+        mp.start();
+        listeningSegmentStartMs = SystemClock.elapsedRealtime();
+        applySpeedIfPlaying();
+        if (!song.isLiveStream()) {
             startCrossfadeMonitorIfEnabled();
             startAbLoopMonitorIfActive();
+        }
 
-            prefs.incrementPlayCount();
+        prefs.incrementPlayCount();
+        if (!song.isRemoteUrl()) {
             prefs.recordSongPlayStats(song.getPath());
             prefs.recordRecentlyPlayed(song.getPath());
-            persistCurrentPlaybackState();
-            loadArtAsyncForNotification(song);
-            updateMediaSessionMetadata(song);
-            updateMediaSessionState();
-            updateNotification();
-            MusicWidgetProvider.updateWidgets(this, currentArtBitmap);
-
-            MyMediaPlayer.notifyTrackChanged(song, index);
-            MyMediaPlayer.notifyPlaybackStateChanged(true);
-        } catch (Exception e) {
-            MyMediaPlayer.setPrepared(false);
-            MyMediaPlayer.notifyPlaybackError("Cannot play: " + song.getTitle());
-            MyMediaPlayer.notifyPlaybackStateChanged(false);
         }
+        persistCurrentPlaybackState();
+        loadArtAsyncForNotification(song);
+        updateMediaSessionMetadata(song);
+        updateMediaSessionState();
+        updateNotification();
+        MusicWidgetProvider.updateWidgets(this, currentArtBitmap);
+
+        MyMediaPlayer.notifyTrackChanged(song, MyMediaPlayer.currentIndex);
+        MyMediaPlayer.notifyPlaybackStateChanged(true);
+    }
+
+    @Override
+    public boolean onInfo(MediaPlayer mp, int what, int extra) {
+        if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+            MyMediaPlayer.setBuffering(true);
+            MyMediaPlayer.notifyPlaybackStateChanged(MyMediaPlayer.isPlaying());
+        } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+            MyMediaPlayer.setBuffering(false);
+            MyMediaPlayer.notifyPlaybackStateChanged(MyMediaPlayer.isPlaying());
+        }
+        return false;
     }
 
     private void togglePlayPause() {
@@ -460,6 +521,10 @@ public class MusicPlaybackService extends Service implements
     }
 
     private void applySpeedIfPlaying() {
+        AudioModel song = MyMediaPlayer.getCurrentSong();
+        if (song != null && song.isLiveStream()) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && MyMediaPlayer.isPrepared()) {
             try {
                 MediaPlayer mp = MyMediaPlayer.getInstance();
@@ -519,16 +584,23 @@ public class MusicPlaybackService extends Service implements
 
     private void persistCurrentPlaybackState() {
         AudioModel song = MyMediaPlayer.getCurrentSong();
-        if (song == null) return;
+        if (song == null || song.isRemoteUrl()) return;
         ArrayList<String> queuePaths = new ArrayList<>();
         for (AudioModel item : MyMediaPlayer.getQueue()) {
-            queuePaths.add(item.getPath());
+            if (!item.isRemoteUrl()) {
+                queuePaths.add(item.getPath());
+            }
         }
         prefs.savePlaybackState(song.getPath(), MyMediaPlayer.getCurrentPositionSafe(), queuePaths);
     }
 
     @Override
     public void onCompletion(MediaPlayer mp) {
+        AudioModel song = MyMediaPlayer.getCurrentSong();
+        if (song != null && song.isLiveStream()) {
+            pausePlayback();
+            return;
+        }
         if (MyMediaPlayer.isStopAfterCurrentTrack()) {
             MyMediaPlayer.setStopAfterCurrentTrack(false);
             pausePlayback();
@@ -541,6 +613,8 @@ public class MusicPlaybackService extends Service implements
     @Override
     public boolean onError(MediaPlayer mp, int what, int extra) {
         MyMediaPlayer.setPrepared(false);
+        MyMediaPlayer.setBuffering(false);
+        preparingSong = null;
         MyMediaPlayer.notifyPlaybackError("Playback error (" + what + ")");
         MyMediaPlayer.notifyPlaybackStateChanged(false);
         return true;

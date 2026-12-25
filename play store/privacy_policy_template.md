@@ -6,7 +6,9 @@
 
 ## Permissions Used
 - **Read Audio / External Storage (`READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE`):** Used solely on your device to discover and play local music files stored on your phone.
+- **Internet & Network State (`INTERNET`, `ACCESS_NETWORK_STATE`):** Used solely to search and stream public Internet Radio stations (Radio Browser) and public Podcasts (iTunes Search & RSS feeds) when you open the Radio or Podcasts tabs.
 - **Notifications / Foreground Service (`POST_NOTIFICATIONS`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`):** Used solely to display active playback controls in the notification shade and lock screen while music is playing.
+- **Modify System Settings (`WRITE_SETTINGS`):** Used solely when you explicitly choose to set a track or trimmed clip as your device ringtone.
 
 ## Data Collection & Sharing
 - We do **not** collect personal information, analytics, crash telemetry, or advertising identifiers.

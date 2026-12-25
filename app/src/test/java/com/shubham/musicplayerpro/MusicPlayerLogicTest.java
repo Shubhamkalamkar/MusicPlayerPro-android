@@ -97,4 +97,31 @@ public class MusicPlayerLogicTest {
         MyMediaPlayer.clearAbLoop();
         assertFalse(MyMediaPlayer.isAbLoopActive());
     }
+
+    @Test
+    public void podcastDurationParser_handlesSecondsMmSsAndHhMmSs() {
+        assertEquals(0L, PodcastRepository.parseDurationToMs(null));
+        assertEquals(0L, PodcastRepository.parseDurationToMs(""));
+        assertEquals(90_000L, PodcastRepository.parseDurationToMs("90"));
+        assertEquals(185_000L, PodcastRepository.parseDurationToMs("03:05"));
+        assertEquals(3_723_000L, PodcastRepository.parseDurationToMs("1:02:03"));
+    }
+
+    @Test
+    public void streamAudioModel_identifiesRemoteAndLiveStreams() {
+        AudioModel radio = AudioModel.createStream(
+                "https://stream.example.com/mirchi.mp3",
+                "Radio Mirchi", "India • MP3 128kbps", "Live Radio", "", 0L, true);
+        assertEquals("Radio Mirchi", radio.getTitle());
+        assertEquals("Online Stream", radio.getFolderName());
+        assertTrue(radio.isLiveStream());
+        assertTrue(radio.isRemoteUrl());
+
+        AudioModel episode = AudioModel.createStream(
+                "https://cdn.example.com/ep1.mp3",
+                "Episode 1", "Tech Show", "Host", "https://cdn.example.com/art.jpg", 1800_000L, false);
+        assertFalse(episode.isLiveStream());
+        assertTrue(episode.isRemoteUrl());
+        assertEquals(1800_000L, episode.getDurationMs());
+    }
 }

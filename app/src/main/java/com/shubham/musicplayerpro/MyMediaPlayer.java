@@ -30,6 +30,7 @@ public class MyMediaPlayer {
     private static int pendingRestorePositionMs = 0;
     private static String pendingRestorePath = "";
     private static boolean prepared = false;
+    private static boolean buffering = false;
     private static boolean stopAfterCurrentTrack = false;
     private static long sleepTimerEndElapsedMs = 0L;
     private static int abLoopStartMs = -1;
@@ -65,6 +66,14 @@ public class MyMediaPlayer {
 
     public static void setPrepared(boolean value) {
         prepared = value;
+    }
+
+    public static boolean isBuffering() {
+        return buffering;
+    }
+
+    public static void setBuffering(boolean value) {
+        buffering = value;
     }
 
     public static boolean isPlaying() {
@@ -158,6 +167,10 @@ public class MyMediaPlayer {
     }
 
     public static int getDurationSafe() {
+        AudioModel song = getCurrentSong();
+        if (song != null && song.isLiveStream()) {
+            return 0;
+        }
         try {
             if (instance != null && prepared) {
                 int dur = instance.getDuration();
@@ -165,7 +178,6 @@ public class MyMediaPlayer {
             }
         } catch (IllegalStateException ignored) {
         }
-        AudioModel song = getCurrentSong();
         return song != null ? (int) song.getDurationMs() : 0;
     }
 

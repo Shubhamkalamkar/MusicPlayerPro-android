@@ -40,6 +40,8 @@ public class MusicPreferences {
     private static final String KEY_LAST_REVIEW_MS = "last_review_prompt_ms";
     private static final String KEY_SONG_PLAY_COUNTS_JSON = "song_play_counts_json";
     private static final String KEY_TOTAL_LISTENING_MS = "total_listening_ms";
+    private static final String KEY_SAVED_RADIO_JSON = "saved_radio_json";
+    private static final String KEY_SAVED_PODCASTS_JSON = "saved_podcasts_json";
 
     public static final int REPEAT_OFF = 0;
     public static final int REPEAT_ALL = 1;
@@ -549,5 +551,125 @@ public class MusicPreferences {
         Set<String> favs = getFavoritePaths();
         favs.addAll(paths);
         prefs.edit().putStringSet(KEY_FAVORITES, favs).apply();
+    }
+
+    // Saved Radio Stations
+    public ArrayList<AudioModel> getSavedRadioStations() {
+        ArrayList<AudioModel> list = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(prefs.getString(KEY_SAVED_RADIO_JSON, "[]"));
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.getJSONObject(i);
+                list.add(AudioModel.createStream(
+                        obj.optString("url", ""),
+                        obj.optString("title", "Live Radio"),
+                        obj.optString("artist", "Internet Radio"),
+                        obj.optString("album", "Live Radio"),
+                        obj.optString("art", ""),
+                        0L,
+                        true
+                ));
+            }
+        } catch (JSONException ignored) {
+        }
+        return list;
+    }
+
+    public boolean isRadioSaved(String url) {
+        if (url == null || url.isEmpty()) return false;
+        for (AudioModel m : getSavedRadioStations()) {
+            if (url.equals(m.getPath())) return true;
+        }
+        return false;
+    }
+
+    public boolean toggleSavedRadio(AudioModel station) {
+        if (station == null || station.getPath().isEmpty()) return false;
+        ArrayList<AudioModel> current = getSavedRadioStations();
+        boolean removed = false;
+        for (int i = current.size() - 1; i >= 0; i--) {
+            if (station.getPath().equals(current.get(i).getPath())) {
+                current.remove(i);
+                removed = true;
+            }
+        }
+        if (!removed) {
+            current.add(0, station);
+        }
+        JSONArray array = new JSONArray();
+        for (AudioModel m : current) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("url", m.getPath());
+                obj.put("title", m.getTitle());
+                obj.put("artist", m.getArtist());
+                obj.put("album", m.getAlbum());
+                obj.put("art", m.getArtworkUrl());
+                array.put(obj);
+            } catch (JSONException ignored) {
+            }
+        }
+        prefs.edit().putString(KEY_SAVED_RADIO_JSON, array.toString()).apply();
+        return !removed;
+    }
+
+    // Subscribed Podcasts
+    public ArrayList<PodcastShowModel> getSubscribedPodcasts() {
+        ArrayList<PodcastShowModel> list = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(prefs.getString(KEY_SAVED_PODCASTS_JSON, "[]"));
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.getJSONObject(i);
+                list.add(new PodcastShowModel(
+                        obj.optString("id", ""),
+                        obj.optString("title", "Podcast"),
+                        obj.optString("author", "Creator"),
+                        obj.optString("feedUrl", ""),
+                        obj.optString("art", ""),
+                        obj.optString("genre", "Podcast")
+                ));
+            }
+        } catch (JSONException ignored) {
+        }
+        return list;
+    }
+
+    public boolean isPodcastSubscribed(String feedUrl) {
+        if (feedUrl == null || feedUrl.isEmpty()) return false;
+        for (PodcastShowModel p : getSubscribedPodcasts()) {
+            if (feedUrl.equals(p.getFeedUrl())) return true;
+        }
+        return false;
+    }
+
+    public boolean togglePodcastSubscription(PodcastShowModel show) {
+        if (show == null || show.getFeedUrl().isEmpty()) return false;
+        ArrayList<PodcastShowModel> current = getSubscribedPodcasts();
+        boolean removed = false;
+        for (int i = current.size() - 1; i >= 0; i--) {
+            if (show.getFeedUrl().equals(current.get(i).getFeedUrl())) {
+                current.remove(i);
+                removed = true;
+            }
+        }
+        if (!removed) {
+            current.add(0, show);
+        }
+        JSONArray array = new JSONArray();
+        for (PodcastShowModel p : current) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("id", p.getId());
+                obj.put("title", p.getTitle());
+                obj.put("author", p.getAuthor());
+                obj.put("feedUrl", p.getFeedUrl());
+                obj.put("art", p.getArtworkUrl());
+                obj.put("genre", p.getGenre());
+                array.put(obj);
+            } catch (JSONException ignored) {
+            }
+        }
+        prefs.edit().putString(KEY_SAVED_PODCASTS_JSON, array.toString()).apply();
+        return !removed;
     }
 }

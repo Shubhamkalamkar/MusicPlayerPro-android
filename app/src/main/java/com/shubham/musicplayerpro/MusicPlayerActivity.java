@@ -109,6 +109,13 @@ public class MusicPlayerActivity extends AppCompatActivity implements
     private final Runnable progressRunnable = new Runnable() {
         @Override
         public void run() {
+            AudioModel active = MyMediaPlayer.getCurrentSong();
+            if (active != null && active.isLiveStream()) {
+                if (MyMediaPlayer.isPlaying()) {
+                    uiHandler.postDelayed(this, 500L);
+                }
+                return;
+            }
             int pos = MyMediaPlayer.getCurrentPositionSafe();
             int dur = MyMediaPlayer.getDurationSafe();
             if (!isUserSeeking) {
@@ -210,9 +217,15 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         favoriteBtn.setOnClickListener(v -> {
             AudioModel song = MyMediaPlayer.getCurrentSong();
             if (song != null) {
-                boolean fav = prefs.toggleFavorite(song.getPath());
-                updateFavoriteIcon(song);
-                Toast.makeText(this, fav ? "Added to Favorites" : "Removed from Favorites", Toast.LENGTH_SHORT).show();
+                if (song.isLiveStream()) {
+                    boolean saved = prefs.toggleSavedRadio(song);
+                    updateFavoriteIcon(song);
+                    Toast.makeText(this, saved ? "Station saved" : "Station removed", Toast.LENGTH_SHORT).show();
+                } else if (!song.isRemoteUrl()) {
+                    boolean fav = prefs.toggleFavorite(song.getPath());
+                    updateFavoriteIcon(song);
+                    Toast.makeText(this, fav ? "Added to Favorites" : "Removed from Favorites", Toast.LENGTH_SHORT).show();
+                }
             }
         });
 
@@ -257,13 +270,39 @@ public class MusicPlayerActivity extends AppCompatActivity implements
         queueBtn.setOnClickListener(v -> showQueueBottomSheet());
         actionEqualizer.setOnClickListener(v -> showEqualizerBottomSheet());
         actionSleepTimer.setOnClickListener(v -> showSleepTimerDialog());
-        actionSpeed.setOnClickListener(v -> showSpeedDialog());
+        actionSpeed.setOnClickListener(v -> {
+            AudioModel active = MyMediaPlayer.getCurrentSong();
+            if (active != null && active.isLiveStream()) {
+                Toast.makeText(this, "Speed control is not available on live radio", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showSpeedDialog();
+        });
         actionLyrics.setOnClickListener(v -> showLyricsBottomSheet());
-        actionCutter.setOnClickListener(v -> showRingtoneCutterBottomSheet(MyMediaPlayer.getCurrentSong()));
-        actionAddPlaylist.setOnClickListener(v -> showAddCurrentToPlaylistDialog());
+        actionCutter.setOnClickListener(v -> {
+            AudioModel active = MyMediaPlayer.getCurrentSong();
+            if (active != null && active.isRemoteUrl()) {
+                Toast.makeText(this, "Ringtone cutter works with local audio files", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showRingtoneCutterBottomSheet(active);
+        });
+        actionAddPlaylist.setOnClickListener(v -> {
+            AudioModel active = MyMediaPlayer.getCurrentSong();
+            if (active != null && active.isRemoteUrl()) {
+                Toast.makeText(this, "Local playlists support offline tracks", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showAddCurrentToPlaylistDialog();
+        });
     }
 
     private void handleAbLoopClick() {
+        AudioModel active = MyMediaPlayer.getCurrentSong();
+        if (active != null && active.isLiveStream()) {
+            Toast.makeText(this, "A-B Loop is not available on live radio", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (!MyMediaPlayer.isPrepared()) return;
         int pos = MyMediaPlayer.getCurrentPositionSafe();
         if (MyMediaPlayer.isAbLoopActive()) {
@@ -350,14 +389,27 @@ public class MusicPlayerActivity extends AppCompatActivity implements
             return;
         }
         titleTv.setText(song.getTitle());
-        artistAlbumTv.setText(song.getArtist() + " • " + song.getAlbum());
+        if (MyMediaPlayer.isBuffering()) {
+            artistAlbumTv.setText("Buffering stream… • " + song.getArtist());
+        } else {
+            artistAlbumTv.setText(song.getArtist() + " • " + song.getAlbum());
+        }
 
-        int dur = MyMediaPlayer.getDurationSafe();
-        int pos = MyMediaPlayer.getCurrentPositionSafe();
-        seekBar.setMax(Math.max(1, dur));
-        seekBar.setProgress(pos);
-        currentTimeTv.setText(TimeUtils.formatDuration(pos));
-        totalTimeTv.setText(TimeUtils.formatDuration(dur));
+        if (song.isLiveStream()) {
+            seekBar.setEnabled(false);
+            seekBar.setMax(100);
+            seekBar.setProgress(100);
+            currentTimeTv.setText(MyMediaPlayer.isBuffering() ? "BUFFERING" : "LIVE");
+            totalTimeTv.setText("RADIO");
+        } else {
+            seekBar.setEnabled(true);
+            int dur = MyMediaPlayer.getDurationSafe();
+            int pos = MyMediaPlayer.getCurrentPositionSafe();
+            seekBar.setMax(Math.max(1, dur));
+            seekBar.setProgress(pos);
+            currentTimeTv.setText(TimeUtils.formatDuration(pos));
+            totalTimeTv.setText(TimeUtils.formatDuration(dur));
+        }
 
         AlbumArtLoader.loadAlbumArt(this, song, musicIcon, artSizePx, R.drawable.ic_music_note);
         applyDynamicThemeForSong(song);
@@ -400,8 +452,12 @@ public class MusicPlayerActivity extends AppCompatActivity implements
     }
 
     private void updateFavoriteIcon(AudioModel song) {
-        boolean fav = song != null && prefs.isFavorite(song.getPath());
+        boolean fav = false;
+        if (song != null) {
+            fav = song.isLiveStream() ? prefs.isRadioSaved(song.getPath()) : prefs.isFavorite(song.getPath());
+        }
         favoriteBtn.setImageResource(fav ? R.drawable.ic_favorite_filled : R.drawable.ic_favorite_border);
+        favoriteBtn.setVisibility(song != null && song.isRemoteUrl() && !song.isLiveStream() ? View.INVISIBLE : View.VISIBLE);
     }
 
     private void updateShuffleRepeatUI() {
@@ -1077,6 +1133,16 @@ public class MusicPlayerActivity extends AppCompatActivity implements
 
     @Override
     public void onPlaybackStateChanged(boolean isPlaying) {
+        AudioModel song = MyMediaPlayer.getCurrentSong();
+        if (song != null) {
+            if (MyMediaPlayer.isBuffering()) {
+                artistAlbumTv.setText("Buffering stream… • " + song.getArtist());
+                if (song.isLiveStream()) currentTimeTv.setText("BUFFERING");
+            } else {
+                artistAlbumTv.setText(song.getArtist() + " • " + song.getAlbum());
+                if (song.isLiveStream()) currentTimeTv.setText("LIVE");
+            }
+        }
         updatePlayPauseButton();
         uiHandler.removeCallbacks(progressRunnable);
         if (isPlaying) {

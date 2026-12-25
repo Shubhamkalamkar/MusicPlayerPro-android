@@ -62,14 +62,19 @@ public class MusicListAdapter extends RecyclerView.Adapter<MusicListAdapter.View
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         AudioModel song = songsList.get(position);
         holder.titleTextView.setText(song.getTitle());
-        holder.subtitleTextView.setText(song.getArtist() + " • " + TimeUtils.formatDuration(song.getDurationMs()));
+        String durationPart = song.isLiveStream()
+                ? "LIVE"
+                : (song.getDurationMs() > 0 ? TimeUtils.formatDuration(song.getDurationMs()) : "Stream");
+        holder.subtitleTextView.setText(song.getArtist() + " • " + durationPart);
 
         AudioModel activeSong = MyMediaPlayer.getCurrentSong();
         boolean isCurrent = activeSong != null && activeSong.getPath().equals(song.getPath());
         int titleColor = ContextCompat.getColor(context, isCurrent ? R.color.accent_primary : R.color.text_primary);
         holder.titleTextView.setTextColor(titleColor);
 
-        boolean fav = prefs.isFavorite(song.getPath());
+        boolean fav = song.isLiveStream()
+                ? prefs.isRadioSaved(song.getPath())
+                : prefs.isFavorite(song.getPath());
         holder.favoriteBtn.setImageResource(fav ? R.drawable.ic_favorite_filled : R.drawable.ic_favorite_border);
 
         AlbumArtLoader.loadAlbumArt(context, song, holder.iconImageView, thumbSizePx, R.drawable.ic_music_note);
